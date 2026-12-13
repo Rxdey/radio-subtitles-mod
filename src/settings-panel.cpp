@@ -1,0 +1,308 @@
+#include "settings-hud.h"
+#include "hotkeys.h"
+#include "radio-probe.h"
+#include "native-mixer.h"
+#include "vicehook-api.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace radio_subtitles::local {
+namespace {
+
+enum class Page { Main, Song, Subtitles, Keys };
+enum class Action { Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Keys, ReadOnly, Reload, Defaults, Probe, Output, Ambient };
+
+struct Entry {
+    MenuRow row;
+    Action action;
+    bool Settings::*flag = nullptr;
+};
+
+struct Menu {
+    bool active = false;
+    Page page = Page::Main;
+    std::size_t selected = 0;
+    std::size_t parent = 0;
+    WORD input = 0;
+    bool naming = false;
+    std::wstring name;
+    std::wstring info;
+    ULONGLONG expires = 0;
+    bool reset = false;
+};
+
+Menu menu;
+constexpr std::array TITLES{L"自电台", L"歌曲信息", L"字幕显示", L"组合快捷键"};
+constexpr std::array BINDINGS{L"设置菜单", L"上一首", L"下一首"};
+constexpr std::array QUALITY{L"保留", L"移除 H / HQ / SQ", L"移除最后一段"};
+
+struct Snapshot {
+    Settings options;
+    std::shared_ptr<const Library> library;
+    bool scanning;
+    Progress progress;
+};
+
+Snapshot snapshot() {
+    const std::lock_guard lock(state.mutex);
+    return {state.settings, state.library, state.scanning, state.progress};
+}
+
+void message(std::wstring text) {
+    menu.info = std::move(text);
+    menu.expires = GetTickCount64() + 3400;
+}
+
+std::vector<Entry> entries(const Snapshot& s) {
+    const auto& v = s.options;
+    std::vector<Entry> list;
+    auto add = [&](const wchar_t* title, Action action, std::wstring value = L"›", bool disabled = false) {
+        list.push_back({{title, std::move(value), disabled}, action});
+    };
+    auto flag = [&](const wchar_t* title, bool Settings::*field, bool disabled = false) {
+        list.push_back({{title, v.*field ? L"开" : L"关", disabled}, Action::Toggle, field});
+    };
+    constexpr std::array AMBIENT_LABELS{L"弱化", L"隐藏", L"正常"};
+    switch (menu.page) {
+    case Page::Main:
+        flag(L"启用自电台", &Settings::enabled);
+        add(L"电台名称", Action::Name, menu.naming ? menu.name + L"▏" : v.name);
+        add(L"播放顺序", Action::Random, v.random ? L"随机" : L"顺序");
+        add(L"播放音量", Action::Volume, L"‹  " + std::to_wstring(v.volume) + L"%  ›");
+        flag(L"切台后继续计时", &Settings::clock);
+        add(L"音乐目录", Action::Directory, v.folder.empty() ? L"选择文件夹" : v.folder.native(), s.scanning);
+        flag(L"包含子文件夹", &Settings::recursive, s.scanning);
+        add(s.scanning ? L"取消扫描" : s.library->songs.empty() ? L"扫描" : L"重新扫描", Action::Scan,
+            s.scanning ? std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total)
+                       : std::to_wstring(s.library->songs.size()) + L" 首");
+        add(L"重建索引", Action::Rebuild, L"›", s.scanning);
+        add(L"歌曲信息", Action::Song);
+        add(L"字幕显示", Action::Subtitles);
+        add(L"组合快捷键", Action::Keys);
+        add(L"原生音源诊断", Action::Probe, probeActive() ? L"停止记录" : L"开始记录");
+        add(L"音频输出", Action::Output, v.nativeAudio ? L"游戏原生（需重启）" : L"独立播放");
+        flag(L"显示嗨土泥地俱乐部电台", &Settings::unlockClub);
+        add(L"恢复默认设置", Action::Defaults, menu.reset ? L"再次确认" : L"›", s.scanning);
+        break;
+    case Page::Song:
+        flag(L"从文件名解析歌名和歌手", &Settings::useFilename, s.scanning);
+        flag(L"歌手下划线转空格", &Settings::replaceUnderscore, !v.useFilename);
+        add(L"音质后缀", Action::Quality, QUALITY[static_cast<int>(v.quality)], !v.useFilename);
+        break;
+    case Page::Subtitles:
+        flag(L"全部字幕", &Settings::subtitles);
+        flag(L"原版歌词", &Settings::music, !v.subtitles);
+        flag(L"电台节目", &Settings::speech, !v.subtitles);
+        flag(L"播客", &Settings::podcast, !v.subtitles);
+        flag(L"自电台歌词", &Settings::localLyrics, !v.subtitles);
+        flag(L"警用无线电（实验）", &Settings::police, !v.subtitles);
+        add(L"非通缉调度", Action::Ambient, AMBIENT_LABELS.at(static_cast<int>(v.ambient)),
+            !v.subtitles || !v.police);
+        break;
+    case Page::Keys:
+        for (std::size_t i = 0; i < v.keys.size(); ++i)
+            add(BINDINGS[i], Action::ReadOnly, shortcutName(v.keys[i]));
+        add(L"重新载入全部配置", Action::Reload, L"›", s.scanning);
+        break;
+    }
+    return list;
+}
+
+void activate(const Entry& item, const Snapshot& s, int direction) {
+    if (item.row.disabled) { message(L"请先开启上级选项或等待扫描完成"); return; }
+    auto v = s.options;
+    switch (item.action) {
+    case Action::Toggle: v.*item.flag = !(v.*item.flag); break;
+    case Action::Ambient:
+        v.ambient = static_cast<AmbientDispatch>((static_cast<int>(v.ambient) + direction + 3) % 3);
+        break;
+    case Action::Random: v.random = !v.random; break;
+    case Action::Quality: v.quality = static_cast<QualityMode>((static_cast<int>(v.quality) + direction + 3) % 3); break;
+    case Action::Volume: v.volume = std::clamp(v.volume + direction * 5, 0, 100); break;
+    case Action::Directory: chooseMusicFolder(); return;
+    case Action::Scan:
+    case Action::Rebuild:
+        if (s.scanning) state.cancel = true;
+        else if (!v.folder.is_absolute()) message(L"请先选择音乐目录");
+        else beginScan(item.action == Action::Rebuild);
+        return;
+    case Action::Output:
+        v.nativeAudio = !v.nativeAudio;
+        message(v.nativeAudio ? L"原生混音已保存，请完整重启游戏" : L"独立播放，请切到其他台再切回");
+        break;
+    case Action::Probe: toggleProbe(); return;
+    case Action::Name: menu.naming = true; menu.name = v.name; return;
+    case Action::Reload: {
+        try {
+            const auto next = loadSettings(state.dir);
+            applySettings(next, true);
+            message(L"已载入全部设置  ·  " + shortcutName(next.keys[0]));
+        } catch (const std::exception& error) {
+            logError(error.what(), state.dir / CONFIG_FILE);
+            message(L"配置无效，保留原有设置");
+        }
+        return;
+    }
+    case Action::ReadOnly: message(L"快捷键请在 self-radio/config.ini 修改"); return;
+    case Action::Song:
+    case Action::Subtitles:
+    case Action::Keys:
+        menu.parent = menu.selected;
+        menu.selected = 0;
+        menu.page = item.action == Action::Song ? Page::Song :
+            item.action == Action::Keys ? Page::Keys : Page::Subtitles;
+        return;
+    case Action::Defaults:
+        if (!menu.reset) { menu.reset = true; message(L"再次确认恢复设置，保留音乐目录"); return; }
+        v = Settings{};
+        v.folder = s.options.folder;
+        v.keys = s.options.keys;
+        menu.reset = false;
+        break;
+    }
+    if (v != s.options) applySettings(v);
+}
+
+void editName(WORD combo, Settings v) {
+    const auto vk = LOBYTE(combo);
+    if (vk == VK_RETURN || vk == VK_GAMEPAD_A) {
+        if (menu.name.find_first_not_of(L" \t") == std::wstring::npos) { message(L"电台名不能为空"); return; }
+        const auto first = menu.name.find_first_not_of(L" \t");
+        v.name = menu.name.substr(first, menu.name.find_last_not_of(L" \t") - first + 1);
+        applySettings(v);
+        menu.naming = false;
+    } else if (vk == VK_BACK) {
+        if (!menu.name.empty()) {
+            const bool pair = IS_LOW_SURROGATE(menu.name.back()) && menu.name.size() > 1;
+            menu.name.resize(menu.name.size() - (pair ? 2 : 1));
+        }
+    } else if (combo == (0x200 | 'V')) {
+        if (!OpenClipboard(nullptr)) throw std::runtime_error("Cannot open clipboard");
+        HANDLE text = GetClipboardData(CF_UNICODETEXT);
+        auto* value = text ? static_cast<const wchar_t*>(GlobalLock(text)) : nullptr;
+        WCHAR copy[49]{};
+        if (value) {
+            wcsncpy_s(copy, value, _TRUNCATE);
+            GlobalUnlock(text);
+        }
+        CloseClipboard();
+        if (!value) { message(L"剪贴板中没有文字"); return; }
+        menu.name = copy;
+        menu.name.resize((std::min)(menu.name.size(), menu.name.find_first_of(L"\r\n\t")));
+        if (!menu.name.empty() && IS_HIGH_SURROGATE(menu.name.back())) menu.name.pop_back();
+    } else if (menu.name.size() < 48 && !(combo & 0x600) && vk < VK_GAMEPAD_A) {
+        BYTE keys[256]{};
+        keys[VK_SHIFT] = combo & 0x100 ? 0x80 : 0;
+        WCHAR chars[4]{};
+        if (ToUnicode(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), keys, chars, 4, 4) == 1 && chars[0] >= L' ')
+            menu.name.push_back(chars[0]);
+    }
+}
+
+void navigate(WORD combo, const Snapshot& s) {
+    const int key = LOBYTE(combo);
+    if (key == VK_ESCAPE || key == VK_GAMEPAD_B || (key == VK_BACK && !menu.naming)) {
+        if (menu.naming) { menu.naming = false; return; }
+        if (menu.page == Page::Main) menu.active = false;
+        else { menu.page = Page::Main; menu.selected = menu.parent; }
+        return;
+    }
+    if (menu.naming) { editName(combo, s.options); return; }
+    const auto list = entries(s);
+    if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP || key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) {
+        const bool up = key == VK_UP || key == VK_GAMEPAD_DPAD_UP;
+        menu.selected = (menu.selected + (up ? list.size() - 1 : 1)) % list.size();
+        menu.reset = false;
+        menu.expires = 0;
+        return;
+    }
+    const auto& item = list[menu.selected];
+    if (key == VK_RETURN || key == VK_GAMEPAD_A) { activate(item, s, 1); return; }
+    const bool left = key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT;
+    if (!left && key != VK_RIGHT && key != VK_GAMEPAD_DPAD_RIGHT) return;
+    if (item.action == Action::Toggle || item.action == Action::Volume ||
+        item.action == Action::Random || item.action == Action::Quality || item.action == Action::Ambient || item.action == Action::Output)
+        activate(item, s, left ? -1 : 1);
+}
+
+// 部分加载器不会把 Alt 组合键转发给 ViceHook，前台逐帧补读一次主键的按下沿。
+bool menuKeyPressed(WORD combo) {
+    static bool held{};
+    const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    const bool pressed = down(LOBYTE(combo));
+    const bool edge = pressed && !held;
+    held = pressed;
+    if (!edge) return false;
+    const WORD flags = (down(VK_SHIFT) ? 0x100 : 0) | (down(VK_CONTROL) ? 0x200 : 0) |
+        (down(VK_MENU) ? 0x400 : 0);
+    return flags == (combo & 0x700);
+}
+
+void render(HWND game, ULONGLONG now, const Snapshot& s) {
+    std::vector<MenuRow> rows;
+    for (const auto& entry : entries(s)) rows.push_back(entry.row);
+    std::wstring status = std::to_wstring(s.library->songs.size()) + L" 首歌曲   ·   " +
+        std::to_wstring(s.library->withLyrics) + L" 首有歌词   ·   设置自动保存";
+    float progress = -1;
+    if (s.scanning) {
+        progress = s.progress.total ? float(s.progress.done) / float(s.progress.total) : 0;
+        status = L"扫描中   " + std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total);
+    } else if (menu.page == Page::Main && menu.selected == 5 && !s.options.folder.empty())
+        status = s.options.folder.native();
+    if (menu.page == Page::Main && menu.selected == 13)
+        status = s.options.nativeAudio ? nativeAudioStatus() : L"自电台使用独立音源，切换模式前请先换台";
+    if (menu.page == Page::Keys) status = L"快捷键只读 · self-radio/config.ini";
+    if (menu.naming) status = L"输入名称或 Ctrl+V 粘贴中文，回车保存";
+    if (now < menu.expires) status = menu.info;
+    drawSettings(game, TITLES[static_cast<int>(menu.page)], rows, menu.selected, status,
+        L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 返回", progress);
+}
+
+}
+
+// ViceHook 在脚本线程派发按键，操作放到下一帧执行，避免回调里访问文件。
+bool captureSettingsKey(DWORD key, WORD modifiers) {
+    if (!menu.active) return false;
+    if (state.panelRunning || key > 255) return true;
+    const WORD combo = static_cast<WORD>((modifiers << 8) | key);
+    if (combo == (currentSettings().keys[0] & 0x7ff)) menu.input = 0xffff;
+    else menu.input = combo;
+    return true;
+}
+
+void updateSettings(HWND game, ULONGLONG now) {
+    static ULONGLONG blockUntil = 0;
+    {
+        const std::lock_guard lock(state.mutex);
+        static ULONGLONG lastToggle{};
+        const bool pressed = menuKeyPressed(state.settings.keys[0]);
+        const bool toggle = state.togglePanel || menu.input == 0xffff || pressed;
+        state.togglePanel = false;
+        if (toggle) {
+            menu.input = 0;
+            // 同一按键可能同时收到轮询与回调，不能在相邻两帧打开又关闭。
+            if (game && state.ready && !state.panelRunning && now >= lastToggle + 150) {
+                lastToggle = now;
+                const bool opening = !menu.active;
+                menu = {};
+                menu.active = opening;
+            }
+        }
+    }
+    if (game && (menu.active || now < blockUntil)) blockGameInput(3);
+    if (!menu.active || state.panelRunning) return;
+    if (!game) { menu.input = 0; return; }
+    blockUntil = now + 150;
+    const auto input = menu.input;
+    menu.input = 0;
+    try {
+        if (input) navigate(input, snapshot());
+        if (menu.active && !state.panelRunning) render(game, now, snapshot());
+    } catch (const std::exception& error) {
+        logError(error.what());
+        message(L"操作失败，请查看 ViceHook.log");
+    }
+}
+
+}

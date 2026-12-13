@@ -1,0 +1,14 @@
+#pragma once
+#include "self-radio.h"
+
+namespace radio_subtitles::local {
+
+constexpr std::uint64_t VAULT_ART = 0x718dc4e912037335;
+constexpr unsigned LOGO_WIDTH = 256;
+using LogoPixels = std::array<BYTE, LOGO_WIDTH * LOGO_WIDTH * 4>;
+
+void readLogo(const fs::path& file, LogoPixels& pixels);
+bool useLogoSlot(std::uintptr_t manager, bool enable);
+void updateRadioLogo(std::uintptr_t game, std::uintptr_t manager, const fs::path& path);
+
+}

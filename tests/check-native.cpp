@@ -1,0 +1,312 @@
+#include "native-frame.h"
+#include "radio-logo.h"
+#include "logo-compat.h"
+#include "local-audio.h"
+#include "wave-fixture.h"
+
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+using namespace radio_subtitles::local;
+
+extern "C" {
+void (*__imp_logLine)(const char*) = +[](const char* line) { std::cerr << line << '\n'; };
+}
+
+namespace {
+
+void check(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class T> void put(std::uintptr_t location, T value) {
+    std::memcpy(reinterpret_cast<void*>(location), &value, sizeof(value));
+}
+
+struct Fixture {
+    std::uintptr_t game = reinterpret_cast<std::uintptr_t>(VirtualAlloc(nullptr, 0xB000000, MEM_RESERVE, PAGE_NOACCESS));
+    std::uintptr_t manager = game + 0x1000;
+    std::uintptr_t wave = game + 0x3000;
+    std::uintptr_t mixer = game + 0x4000;
+    std::uintptr_t clock = game + 0x5000;
+    std::uintptr_t other = game + 0x10000;
+    std::uintptr_t club = other + 40 * 0x1000;
+    std::uintptr_t asset = club + 0x800;
+    std::uintptr_t rows = game + 0x8000;
+    std::array<std::uintptr_t, 140> original{};
+    std::vector<float> samples = std::vector<float>(MIX_FRAMES * 4, 7.f);
+    NativeTarget target{};
+
+    void page(std::uintptr_t address, unsigned length = 16) {
+        check(VirtualAlloc(reinterpret_cast<void*>(address), length, MEM_COMMIT, PAGE_READWRITE) != nullptr, "page");
+    }
+    Fixture() {
+        check(game != 0, "fixture reservation");
+        page(game, 0xa0000);
+        for (auto offset : {0xAB5CDF8, 0x9AF29F8, 0xA924088, 0xA923120}) page(game + offset);
+        put(game + 0xAB5CDF8, manager);
+        put(manager + 8, rows);
+        put(manager + 0x10, WORD(1));
+        put(manager + 0x12, WORD(8));
+        put(rows, 123u);
+        put(rows + 8, UINT64(123));
+        put(manager + 0x840, unsigned(original.size()));
+        put(manager + 0x964, 22u);
+        for (unsigned i = 0; i < original.size(); ++i) {
+            const auto station = other + i * 0x1000;
+            original[i] = station;
+            put(manager + 0x40 + i * 8, station);
+            put(station + 8, WORD(i + 1));
+            put(station + 0x360, station + 0x800);
+            put(station + 0x808, station == club ? THRILLBILLY : i + 1);
+            put(station + 0x80c, i);
+        }
+        put(asset + 1, BYTE(0x91));
+        put(club + 0x61c, UINT32_MAX);
+        put(game + 0x9AF29F8, wave);
+        put(game + 0x9AF2A00, 1u);
+        put(game + 0x9AF2A04, 0x200u);
+        put(wave, game + 0x65F4E20);
+        put(wave + 0x34, WORD(41));
+        put(wave + 0x78, WORD(2));
+        put(wave + 8, WORD(1));
+        put(wave + 10, WORD(2));
+        put(game + 0xA924088, clock);
+        put(game + 0xA923120, mixer);
+        put(mixer + 0x20, 4u);
+        put(mixer + 0x28, samples.data());
+    }
+    ~Fixture() { VirtualFree(reinterpret_cast<void*>(game), 0, MEM_RELEASE); }
+    WheelResult sync(bool on = true) { return syncWheel(manager, on, &target); }
+    bool unchanged() const {
+        return std::all_of(samples.begin(), samples.end(), [](float s) { return s == 7.f; });
+    }
+    void verifyRestored(WORD count) const {
+        check(*reinterpret_cast<unsigned*>(manager + 0x964) == 22 &&
+            *reinterpret_cast<unsigned*>(manager + 0x840) == original.size() &&
+            !std::memcmp(original.data(), reinterpret_cast<void*>(manager + 0x40), sizeof(original)),
+            "station order/count changed");
+        check(*reinterpret_cast<BYTE*>(asset + 1) == 0x91 &&
+            *reinterpret_cast<unsigned*>(asset + 12) == 40 &&
+            *reinterpret_cast<WORD*>(manager + 0x10) == count, "flags or UI not restored");
+    }
+};
+
+void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
+    using radio_subtitles::VehicleRadio;
+    VehiclePlayback car;
+    auto poll = [&](VehicleRadio vehicle, ULONGLONG now) {
+        const auto result = f.sync();
+        return car.follow(f.manager, result, f.target, vehicle, now);
+    };
+    auto enter = [&] {
+        put(f.manager + 0xf60, clone);
+        put(clone + 0x61c, 3u);
+        check(poll(VehicleRadio::On, 100) == WheelResult::Playing, "in car");
+        put(f.manager + 0xf60, std::uintptr_t{});
+    };
+    auto frame = [&] { return mixNativeFrame(f.game, f.target, f.wave, &stream); };
+    auto betweenPolls = [&](ULONGLONG now) { return mixNativeFrame(f.game, f.target, f.wave, &stream, now); };
+    enter();
+    check(betweenPolls(180) == FrameResult::Written && f.samples[276] > .1f, "exit audio gap");
+    check(betweenPolls(401) == FrameResult::Rejected, "stale vehicle handoff");
+    put(f.other + 8, WORD(165));
+    check(betweenPolls(185) == FrameResult::Rejected, "handoff to shared sound");
+    put(f.other + 8, WORD(1));
+    put(f.manager + 0xf60, f.other);
+    check(betweenPolls(190) == FrameResult::Rejected, "handoff to another station");
+    put(f.manager + 0xf60, std::uintptr_t{});
+    check(poll(VehicleRadio::OnFoot, 200) == WheelResult::Exterior, "exit poll");
+    put(f.manager + 0xf60, clone);
+    check(betweenPolls(260) == FrameResult::Written, "return audio gap");
+    enter();
+    check(poll(VehicleRadio::Off, 200) == WheelResult::Available && !f.target.station, "radio off");
+    check(poll(VehicleRadio::OnFoot, 300) == WheelResult::Available, "off resurrected");
+    enter();
+    put(f.manager + 0xf60, f.other);
+    check(poll(VehicleRadio::On, 200) == WheelResult::Available && !f.target.station, "switch away");
+    enter();
+    check(poll(VehicleRadio::On, 2000) == WheelResult::Available, "exit timeout");
+    enter();
+    put(clone + 8, WORD(166));
+    check(poll(VehicleRadio::OnFoot, 200) == WheelResult::Available && !f.target.station, "changed id");
+    put(clone + 8, WORD(165));
+    enter();
+    put(f.manager + 0xf60, clone);
+    put(clone + 0x61c, UINT32_MAX);
+    check(poll(VehicleRadio::On, 150) == WheelResult::Selected && !f.target.station, "transition pending");
+    put(f.manager + 0xf60, std::uintptr_t{});
+    check(poll(VehicleRadio::On, 200) == WheelResult::Exterior, "late vehicle exit");
+    put(clone + 0x61c, UINT32_MAX);
+    check(poll(VehicleRadio::OnFoot, 300) == WheelResult::Exterior && f.target.exterior &&
+        poll(VehicleRadio::OnFoot, 60000) == WheelResult::Exterior, "exterior voice released");
+    put(f.other + 8, WORD(165));
+    check(frame() == FrameResult::Rejected, "shared exterior sound");
+    put(f.other + 8, WORD(1));
+    put(f.manager + 0xf60, f.club);
+    check(frame() == FrameResult::Rejected, "foreign current station");
+    put(f.manager + 0xf60, std::uintptr_t{});
+    check(frame() == FrameResult::Written && f.samples[276] > .1f, "exterior PCM");
+    put(f.manager + 0xf60, clone);
+    put(clone + 0x61c, 3u);
+    check(poll(VehicleRadio::On, 61000) == WheelResult::Playing && !f.target.exterior &&
+        frame() == FrameResult::Written, "return to car");
+}
+
+void checkRoute() {
+    Fixture f;
+    const auto tpl = f.original[1];
+    for (unsigned off : {0u, 0x18u, 0x190u, 0x268u}) put(tpl + off, tpl + (off ? off + 8 : 0));
+    put(tpl + 0x808, 0xA7E557A1u);
+    put(tpl + 0x3b8, tpl + 0x900);
+    put(tpl + 0x3c0, 5u);
+    check(f.sync() == WheelResult::Available && f.sync() == WheelResult::Available, "wheel activation");
+    const auto clone = *reinterpret_cast<std::uintptr_t*>(f.manager + 0x40 + 22 * 8);
+    check(clone != tpl && clone != f.club && *reinterpret_cast<WORD*>(clone + 8) == 0xffff &&
+        *reinterpret_cast<unsigned*>(clone + 0x3c0) == 5 && *reinterpret_cast<WORD*>(tpl + 8) == 2 &&
+        *reinterpret_cast<BYTE*>(f.asset + 1) == 0x91, "clone must request its own sound, without unlocking club");
+    check(syncClub(f.manager, true) == WheelResult::Available &&
+        *reinterpret_cast<unsigned*>(f.manager + 0x964) == 24 &&
+        *reinterpret_cast<std::uintptr_t*>(f.manager + 0x40 + 23 * 8) == f.club, "both stations coexist");
+    check(useLogoSlot(f.manager, true) && *reinterpret_cast<UINT64*>(f.rows + 32) == VAULT_ART,
+        "logo key on custom row");
+    put(f.other + 0x808, 0x914c61b6u);
+    check(!useLogoSlot(f.manager, true) && *reinterpret_cast<UINT64*>(f.rows + 32) == 123,
+        "visible Vault must block custom logo");
+    put(f.other + 0x808, 1u);
+    put(f.manager + 0xf60, f.club);
+    check(f.sync() == WheelResult::Available && !f.target.station, "club should keep its audio");
+    check(syncClub(f.manager, false) == WheelResult::SwitchAway, "hide active club");
+    put(f.manager + 0xf60, clone);
+    put(clone + 0x61c, 3u);
+    check(f.sync() == WheelResult::Selected && !f.target.station, "wait for sound");
+    put(clone + 8, WORD(41));
+    check(f.sync() == WheelResult::Shared && !f.target.station, "unrelated station owns sound");
+    put(clone + 8, WORD(165));
+    check(f.sync() == WheelResult::Playing && f.target.station == clone, "new sound allocation");
+    Song song;
+    song.file = makeWave(48000, 2);
+    MixerStream stream(song, 0);
+    check(stream.update(100) == 0, "prebuffer");
+    auto frame = [&]() { return mixNativeFrame(f.game, f.target, f.wave, &stream); };
+    put(f.wave + 0x34, WORD(8));
+    check(frame() == FrameResult::Other, "unrelated source");
+    put(f.wave + 0x34, WORD(165));
+    put(f.wave + 10, WORD(4));
+    check(frame() == FrameResult::Rejected, "out-of-range slot");
+    put(f.wave + 10, WORD(2));
+    put(f.manager + 0xf60, f.other);
+    check(frame() == FrameResult::Rejected, "retune between polls");
+    put(f.manager + 0xf60, f.club);
+    check(frame() == FrameResult::Rejected, "retune to club");
+    put(f.manager + 0xf60, clone);
+    put(clone + 0x61c, UINT32_MAX);
+    check(frame() == FrameResult::Rejected, "off between polls");
+    put(clone + 0x61c, 3u);
+    put(f.other + 8, WORD(165));
+    check(frame() == FrameResult::Rejected && f.unchanged() && stream.update(100) == 0, "shared wave changed");
+    put(f.other + 8, WORD(1));
+    put(f.manager + 0xf60, std::uintptr_t{});
+    check(frame() == FrameResult::Rejected, "non-vehicle handoff");
+    put(f.manager + 0xf60, clone);
+    checkExterior(f, clone, stream);
+    check(frame() == FrameResult::Written && frame() == FrameResult::Written &&
+        stream.update(100) == 5, "duplicate mixer tick");
+    check(f.samples[276] > .1f && f.samples[276] == -f.samples[532] &&
+        f.samples[0] == 7 && f.samples[768] == 7, "stereo or adjacent slot");
+    put(f.clock + 0x1548, 1u);
+    put(f.wave + 0x78, WORD(1));
+    check(frame() == FrameResult::Written && f.samples[276] == 0 && stream.update(100) == 10, "mono");
+    check(f.sync(false) == WheelResult::SwitchAway, "removed active station");
+    put(f.manager + 0xf60, f.other);
+    check(f.sync(false) == WheelResult::Disabled, "remove");
+    check(syncClub(f.manager, false) == WheelResult::Disabled, "restore optional club");
+    f.verifyRestored(1);
+    put(f.rows, THRILLBILLY);
+    check(syncClub(f.manager, true) == WheelResult::Available && f.sync() == WheelResult::Available &&
+        syncClub(f.manager, false) == WheelResult::Disabled && f.sync(false) == WheelResult::Disabled, "reuse UI row");
+    f.verifyRestored(1);
+    check(*reinterpret_cast<unsigned*>(f.rows) == THRILLBILLY, "original UI lost");
+}
+
+void checkLookup() {
+    LookupBytes bytes{0x56,0x48,0x83,0xec,0x20,0xe8,0xf6,0xfe,0xff,0xff,0x0f,0x1f,0x40,0};
+    TlsBytes thunk{0x65,0x48,0x8b,4,0x25,0x58,0,0,0,0x48,0x8d,0x80,0x18,0,0,0,0xc3};
+    auto read = [&](std::uintptr_t p) { return p == 0x1000 ? thunk : TlsBytes{}; };
+    check(validLogoLookup(0x1100, bytes, read), "Larp TLS lookup");
+    thunk[11] = 0x89;
+    check(!validLogoLookup(0x1100, bytes, read), "foreign thunk");
+    bytes = {0x56,0x48,0x83,0xec,0x20,0x65,0x48,0x8b,4,0x25,0x58,0,0,0};
+    check(validLogoLookup(0x1100, bytes, read), "original lookup");
+}
+
+void checkSongLabels() {
+    Settings options;
+    Song song;
+    song.file = L"歌名.mp3";
+    check(!options.useFilename && songLabels(song, options) == std::make_pair(std::wstring(L"歌名"), std::wstring{}),
+          "plain filename fallback");
+    song.file = L"Live - Part 2 - A_B_HQ.ogg";
+    check(songLabels(song, options).first == song.file.stem().wstring(), "keep original filename");
+    song.title = L"标签标题";
+    song.artist = L"标签歌手";
+    check(songLabels(song, options) == std::make_pair(song.title, song.artist), "prefer tags");
+    options.useFilename = true;
+    auto [title, artist] = songLabels(song, options);
+    check(title == L"Live - Part 2" && artist == L"A B", "optional QQ filename");
+    options.quality = QualityMode::Keep;
+    options.replaceUnderscore = false;
+    check(songLabels(song, options).second == L"A_B_HQ", "optional suffix");
+}
+
+void checkOptions() {
+    const auto dir = fs::absolute("native-check");
+    fs::create_directories(dir);
+    fs::remove(dir / CONFIG_FILE);
+    std::ofstream(dir / "self-radio.cfg", std::ios::binary)
+        << "SelfRadio1\n\"\"\n\"自电台\"\n1 1 1 1 40\n1 1 1\n1 1 1 1 1\n886 1573 1575 ";
+    auto options = loadSettings(dir);
+    check(options.useFilename && !options.nativeAudio && options.volume == 40, "legacy output");
+    check(options.keys[0] == (CTRL_ALT | '7'), "migrate old shortcut");
+    check(!options.policeCapture, "diagnostics default off");
+    options.policeCapture = true;
+    options.nativeAudio = true;
+    check(options.ambient == radio_subtitles::AmbientDispatch::Dim, "legacy ambient default");
+    options.ambient = radio_subtitles::AmbientDispatch::Hide;
+    options.podcast = false;
+    options.name = L"星河 #7";
+    options.logo = L"新图标.png";
+    options.unlockClub = true;
+    saveSettings(dir, options);
+    check(loadSettings(dir) == options, "saved output");
+    auto disk = options;
+    disk.keys[0] = CTRL_ALT | '8';
+    saveSettings(dir, disk);
+    auto menu = options;
+    menu.volume = 35;
+    saveMenuChanges(dir, options, menu);
+    check(loadSettings(dir).keys == disk.keys && loadSettings(dir).volume == 35, "manual shortcuts lost");
+}
+
+}
+
+int main() {
+    try {
+        MediaRuntime runtime;
+        checkSongLabels();
+        checkOptions();
+        checkLookup();
+        checkRoute();
+        LogoPixels pixels{};
+        readLogo(fs::absolute(L"self-radio/logo.png"), pixels);
+        check(pixels[3] == 0 && pixels[4 * (128 * 256 + 128) + 3] == 255, "logo alpha");
+        std::cout << "Checked vehicle exit, re-entry, radio off, native wheel, restore, legacy config, station isolation, live retune, mono/stereo and clock.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

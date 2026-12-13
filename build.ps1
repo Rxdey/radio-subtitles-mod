@@ -1,0 +1,302 @@
+[CmdletBinding()]
+param(
+    [string]$SubtitleDb = (Join-Path $PSScriptRoot '..\LocalizationPlus-Database-Radio-2026.12.7\GameSub\radio\subtitles.zh-Hans.sqlite'),
+    [string]$MusicDb = (Join-Path $PSScriptRoot '..\LocalizationPlus-Database-Music-2026.12.7\GameSub\music\subtitles.zh-Hans.sqlite'),
+    [string]$Game,
+    [string]$AudioIndex,
+    [string]$ViceHookRoot,
+    [switch]$Check
+)
+
+$ErrorActionPreference = 'Stop'
+$buildDir = Join-Path $PSScriptRoot 'build'
+$sourceDir = Join-Path $PSScriptRoot 'src'
+$policeDir = Join-Path $PSScriptRoot 'diagnostics'
+$refDir = Join-Path $buildDir 'police-radio-diagnostics'
+$reference = Join-Path $refDir 'police-radio-reference.inc'
+if ($Game -or $AudioIndex) {
+    if (!$Game -or !$AudioIndex) { throw 'Specify both -Game and -AudioIndex.' }
+    New-Item -ItemType Directory -Force -Path $refDir | Out-Null
+    & node "$policeDir/make-police-radio-reference.mjs" $AudioIndex (Join-Path $Game 'audio.rpf') $reference
+    if ($LASTEXITCODE) { throw 'Could not build police radio references.' }
+}
+if (!(Test-Path -LiteralPath $reference -PathType Leaf)) {
+    throw 'First build needs -Game and -AudioIndex to generate police radio fingerprints. See README.md.'
+}
+$policeSources = @('police-radio-probe','police-capture','dispatch-text-probe','dispatch-playback') |
+    ForEach-Object { Join-Path $policeDir "$_.cpp" }
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+    throw 'Visual Studio Build Tools and the x64 C++ tools are required.'
+}
+$visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if ($LASTEXITCODE -ne 0 -or -not $visualStudio) {
+    throw 'Visual Studio x64 C++ tools were not found.'
+}
+$vcvars = Join-Path $visualStudio 'VC\Auxiliary\Build\vcvars64.bat'
+$loadEnvironment = 'call "{0}" >nul && set' -f $vcvars
+$compilerEnvironment = & "$env:SystemRoot\System32\cmd.exe" /d /c $loadEnvironment
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not load the MSVC x64 environment.'
+}
+foreach ($line in $compilerEnvironment) {
+    if ($line -match '^(Path|INCLUDE|LIB|LIBPATH)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+    }
+}
+
+function Export-SubtitleRows {
+    param([string]$Database, [string]$SourceQuery)
+
+    if (-not (Test-Path -LiteralPath $Database -PathType Leaf)) {
+        throw "Subtitle database not found: $Database"
+    }
+
+    $query = @"
+WITH selected(track_hash, a, b, zh, src, is_lyric, kind) AS (
+    $SourceQuery
+), normalized AS (
+    SELECT track_hash,
+           CAST(ROUND(a * 1000) AS INTEGER) AS start_ms,
+           CAST(ROUND(b * 1000) AS INTEGER) AS end_ms,
+           is_lyric, kind,
+           trim(replace(replace(replace(zh, char(9), ' '), char(10), ' '), char(13), ' ')) AS text,
+           trim(replace(replace(replace(src, char(9), ' '), char(10), ' '), char(13), ' ')) AS original
+    FROM selected
+)
+SELECT track_hash, start_ms, end_ms,
+       (CASE WHEN is_lyric AND substr(text, -1) <> char(9834) THEN text || ' ' || char(9834) ELSE text END)
+       || CASE WHEN length(original) > 0 AND original <> text
+                       AND NOT (substr(original, 1, 1) = '[' AND substr(original, -1) = ']')
+                       AND NOT (substr(text, 1, 1) = '[' AND substr(text, -1) = ']')
+               THEN char(9) || '@source' || char(9) || original ELSE '' END
+       || CASE WHEN kind <> '' THEN char(9) || kind ELSE '' END
+FROM normalized
+WHERE length(text) > 0
+ORDER BY track_hash, start_ms, end_ms, text;
+"@
+    # 通过标准输入传入节目映射，避免大批量哈希超出 Windows 命令行长度限制。
+    $rows = @($query | & $sqlite -readonly -batch -bail -noheader -tabs $Database)
+    if ($LASTEXITCODE -ne 0 -or $rows.Count -eq 0) {
+        throw "Could not extract subtitle rows from: $Database"
+    }
+    $rows
+}
+
+function Export-TrackMetadata {
+    param([string]$SubtitleDatabase, [string]$SourceQuery)
+
+    $subtitleDirectory = Split-Path -Parent (Resolve-Path -LiteralPath $SubtitleDatabase).Path
+    $database = Join-Path $subtitleDirectory 'tracks.sqlite'
+    if (-not (Test-Path -LiteralPath $database -PathType Leaf)) {
+        Write-Warning "Track names unavailable without $database"
+        return
+    }
+
+    $query = @"
+WITH selected(track_hash, title, description, is_instrumental) AS (
+    $SourceQuery
+)
+SELECT '@track', track_hash,
+       trim(replace(replace(replace(title, char(9), ' '), char(10), ' '), char(13), ' ')),
+       trim(replace(replace(replace(coalesce(description, ''), char(9), ' '), char(10), ' '), char(13), ' '))
+       || CASE WHEN is_instrumental THEN char(9) || '@instrumental' ELSE '' END
+FROM selected
+WHERE length(trim(title)) > 0
+ORDER BY track_hash;
+"@
+    $rows = @($query | & $sqlite -readonly -batch -bail -noheader -tabs $database)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not export track names from: $database"
+    }
+    $rows
+}
+
+$sqlite = (Get-Command sqlite3.exe).Source
+$spokenMapPath = Join-Path $PSScriptRoot 'data\spoken-track-map.tsv'
+if (-not (Test-Path -LiteralPath $spokenMapPath -PathType Leaf)) {
+    throw "Spoken track map not found: $spokenMapPath"
+}
+$spokenMap = @(Import-Csv -LiteralPath $spokenMapPath -Delimiter "`t" -Encoding utf8)
+if ($spokenMap.Count -eq 0) {
+    throw "Spoken track map is empty: $spokenMapPath"
+}
+$spokenHashes = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$spokenValues = foreach ($entry in $spokenMap) {
+    if ($entry.track_hash -cnotmatch '^0x(?!00000000)[0-9A-F]{8}$' -or
+        $entry.audio_id -cnotmatch '^audio_[0-9a-f]+_[0-9a-f]{8}_[0-9a-f]{8}$') {
+        throw "Invalid spoken track mapping in $spokenMapPath"
+    }
+    if (-not $spokenHashes.Add($entry.track_hash)) {
+        throw "Duplicate spoken track hash: $($entry.track_hash)"
+    }
+    if ($entry.kind -and $entry.kind -cnotmatch '^(radio|podcast)$') {
+        throw "Invalid spoken track kind: $($entry.kind)"
+    }
+    $kind = if ($entry.kind -eq 'podcast') { '@podcast' } else { '' }
+    "('$($entry.track_hash)', '$($entry.audio_id)', '$kind')"
+}
+$spokenSource = @"
+WITH mapping(track_hash, audio_id, kind) AS (VALUES $($spokenValues -join ', '))
+SELECT mapping.track_hash, cue.a, cue.b, cue.zh, cue.src, 0, mapping.kind
+FROM mapping
+JOIN subtitle_cue AS cue ON cue.audio_id = mapping.audio_id
+"@
+
+# 歌曲的 audio_id 本身就是游戏音轨哈希，保留前导零和纯数字的十六进制值。
+$musicSource = @'
+SELECT '0x' || upper(audio_id), a, b, zh, src,
+       length(trim(src)) > 0 AND NOT (substr(trim(src), 1, 1) = '[' AND substr(trim(src), -1) = ']'),
+       '@music'
+FROM subtitle_cue
+WHERE length(audio_id) = 8 AND audio_id NOT GLOB '*[^0-9A-Fa-f]*' AND audio_id <> '00000000'
+'@
+
+$spokenMetadataSource = @"
+WITH mapping(track_hash, audio_id, kind) AS (VALUES $($spokenValues -join ', ')), programs AS (
+    SELECT mapping.track_hash,
+           coalesce(nullif(json_extract(info, '$.official_program_names.zh-Hans'), ''),
+                    json_extract(info, '$.refs[0].program')) AS name,
+           coalesce(nullif(json_extract(info, '$.official_titles.zh-Hans'), ''),
+                    json_extract(info, '$.display_title')) AS episode_title,
+           json_extract(info, '$.episode_number') AS episode_number,
+           json_extract(info, '$.part_number') AS part_number
+    FROM mapping
+    JOIN tracks ON tracks.id = mapping.audio_id
+)
+SELECT track_hash, name,
+       CASE
+           WHEN episode_title <> name THEN episode_title
+           WHEN episode_number IS NOT NULL THEN char(31532) || ' ' || episode_number || ' ' || char(38598)
+               || CASE WHEN part_number IS NOT NULL
+                       THEN ' ' || char(183) || ' ' || char(31532) || ' ' || part_number || ' ' || char(27573)
+                       ELSE '' END
+       END, 0
+FROM programs
+"@
+$musicMetadataSource = @'
+SELECT '0x' || upper(id),
+       coalesce(nullif(json_extract(info, '$.display_title'), ''), json_extract(info, '$.title')),
+       json_extract(info, '$.artist'),
+       json_extract(info, '$.instrumental') = 1
+FROM tracks
+WHERE length(id) = 8 AND id NOT GLOB '*[^0-9A-Fa-f]*' AND id <> '00000000'
+'@
+
+$previousEncoding = [Console]::OutputEncoding
+try {
+    # SQLite 输出按 UTF-8 读取，避免简中文本经过 Windows 默认代码页。
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $spokenRows = @(Export-SubtitleRows -Database $SubtitleDb -SourceQuery $spokenSource)
+    $musicRows = @(Export-SubtitleRows -Database $MusicDb -SourceQuery $musicSource)
+    $metadata = @(Export-TrackMetadata -SubtitleDatabase $SubtitleDb -SourceQuery $spokenMetadataSource) +
+                @(Export-TrackMetadata -SubtitleDatabase $MusicDb -SourceQuery $musicMetadataSource)
+} finally {
+    [Console]::OutputEncoding = $previousEncoding
+}
+
+$missingSpokenHashes = [System.Collections.Generic.HashSet[string]]::new($spokenHashes, $spokenHashes.Comparer)
+foreach ($row in $spokenRows) {
+    [void]$missingSpokenHashes.Remove($row.Substring(0, 10))
+}
+if ($missingSpokenHashes.Count -gt 0) {
+    throw "No subtitle rows for mapped spoken tracks: $($missingSpokenHashes -join ', ')"
+}
+foreach ($row in $musicRows) {
+    if ($spokenHashes.Contains($row.Substring(0, 10))) {
+        throw "Music and spoken subtitles share a track hash: $($row.Substring(0, 10))"
+    }
+}
+
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+$logoDir = Join-Path $buildDir 'self-radio'
+New-Item -ItemType Directory -Path $logoDir -Force | Out-Null
+& (Join-Path $PSScriptRoot 'build-logo.ps1') -OutputPath (Join-Path $logoDir 'logo.png')
+$trackPath = Join-Path $buildDir 'radio-subtitles.tsv'
+$subtitleRows = $spokenRows + $musicRows
+$catalogHashes = [System.Collections.Generic.HashSet[string]]::new($spokenHashes, $spokenHashes.Comparer)
+foreach ($row in $musicRows) {
+    [void]$catalogHashes.Add($row.Substring(0, 10))
+}
+# 纯音乐只显示标签，允许单独导出没有正文的音轨元数据。
+$metadataRows = @($metadata | Where-Object {
+    $catalogHashes.Contains($_.Substring(7, 10)) -or $_.EndsWith("`t@instrumental")
+})
+Set-Content -LiteralPath $trackPath -Encoding utf8NoBOM -Value ($metadataRows + $subtitleRows)
+
+# 将第三方源码固定到已核对的版本，首次构建下载，之后直接复用本地副本。
+function Get-BuildSource([string]$Name, [string]$Uri, [string]$Digest) {
+    $target = Join-Path $buildDir $Name
+    if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne $Digest) {
+        Invoke-WebRequest -Uri $Uri -OutFile "$target.partial" -TimeoutSec 90
+        if ((Get-FileHash -LiteralPath "$target.partial").Hash -ne $Digest) {
+            throw "Dependency checksum mismatch: $Name"
+        }
+        Move-Item -LiteralPath "$target.partial" -Destination $target -Force
+    }
+}
+
+Get-BuildSource 'stb_vorbis.c' 'https://raw.githubusercontent.com/nothings/stb/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c' '97A8FEBC738E6A29FAFC8D8BC557C7F17AD3DB7BA6544485F59395CC6008B764'
+Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.4' '172708123DAA0C98D20D3A980B16A50BE14AF243DC95DEE6F79C24193AD010E4'
+$hookDir = Join-Path $buildDir 'minhook-1.3.4'
+Expand-Archive -LiteralPath (Join-Path $buildDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
+Copy-Item -LiteralPath "$hookDir/LICENSE.txt" -Destination "$buildDir/radio-subtitles-licenses.txt" -Force
+$localSources = @('self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
+    ForEach-Object { Join-Path $sourceDir "$_.cpp" }
+$localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib','propsys.lib','uuid.lib',
+    'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
+
+$common = @("/I$buildDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
+Push-Location -LiteralPath $buildDir
+try {
+    & lib.exe /nologo /machine:x64 "/def:$sourceDir\vicehook.def" /out:ViceHook.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Could not generate ViceHook.lib.' }
+
+    & cl.exe /nologo /c /O2 /MT /W0 /D_CRT_SECURE_NO_WARNINGS stb_vorbis.c "$hookDir/src/buffer.c" "$hookDir/src/hook.c" "$hookDir/src/trampoline.c" "$hookDir/src/hde/hde64.c"
+    if ($LASTEXITCODE) { throw 'Cannot compile the Vorbis decoder or station dependencies.' }
+    & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
+    if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
+
+    if ($Check) {
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-subtitles.cpp" "$sourceDir\subtitle-track.cpp" /Fe:check-subtitles.exe
+        if ($LASTEXITCODE -ne 0) { throw 'Subtitle verification build failed.' }
+        & .\check-subtitles.exe $trackPath
+        if ($LASTEXITCODE -ne 0) { throw 'Subtitle verification failed.' }
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-hotkeys.cpp" hotkeys.obj /Fe:check-hotkeys.exe
+        if ($LASTEXITCODE) { throw 'Hotkey verification build failed.' }
+        & .\check-hotkeys.exe
+        if ($LASTEXITCODE) { throw 'Hotkey verification failed.' }
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-layout.cpp" subtitle-overlay.obj dwrite.lib user32.lib /Fe:check-layout.exe
+        if ($LASTEXITCODE) { throw 'Subtitle layout verification build failed.' }
+        & .\check-layout.exe
+        if ($LASTEXITCODE) { throw 'Subtitle layout verification failed.' }
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-mixer.cpp" mixer-stream.obj local-audio.obj self-radio.obj stb_vorbis.obj @localLibs /Fe:check-mixer.exe
+        if ($LASTEXITCODE) { throw 'Mixer verification build failed.' }
+        & .\check-mixer.exe
+        if ($LASTEXITCODE) { throw 'Mixer verification failed.' }
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-native.cpp" station-wheel.obj radio-logo.obj radio-settings.obj hotkeys.obj native-frame.obj mixer-stream.obj local-audio.obj self-radio.obj stb_vorbis.obj @localLibs /Fe:check-native.exe
+        if ($LASTEXITCODE) { throw 'Native audio verification build failed.' }
+        & .\check-native.exe
+        if ($LASTEXITCODE) { throw 'Native audio verification failed.' }
+        & cl.exe @common "/I$sourceDir" "/I$PSScriptRoot/diagnostics" "$PSScriptRoot/tests/check-police.cpp" "$PSScriptRoot/diagnostics/police-capture.cpp" dispatch-localization.obj dispatch-missing.obj police-subtitles.obj /Fe:check-police.exe
+        if ($LASTEXITCODE) { throw 'Police subtitle verification build failed.' }
+        & .\check-police.exe
+        if ($LASTEXITCODE) { throw 'Police subtitle verification failed.' }
+        $exports = & dumpbin.exe /exports .\radio-subtitles.asi
+        if ($LASTEXITCODE) { throw 'Cannot inspect exports.' }
+        foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEvents','readPoliceDispatchEvents','reportPoliceRadioWanted') {
+            if (!($exports -match "\b$name\b")) { throw "Missing integrated police radio export: $name" }
+        }
+        & dumpbin.exe /headers /dependents .\radio-subtitles.asi |
+            Select-String -Pattern 'machine \(x64\)|ViceHook\.dll|KERNEL32\.dll'
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the plugin imports.' }
+    }
+} finally {
+    Pop-Location
+}
+
+if ($ViceHookRoot) {
+    & (Join-Path $PSScriptRoot 'package-larp.ps1') -ViceHookRoot $ViceHookRoot
+}
+
+Write-Output "Built $(Join-Path $buildDir 'radio-subtitles.asi') with $($musicRows.Count) music cues and $($spokenRows.Count) spoken cues across $($spokenHashes.Count) spoken tracks."

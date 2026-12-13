@@ -1,0 +1,22 @@
+# 构建产物
+/build/
+*.asi
+*.dll
+*.exe
+*.exp
+*.ilk
+*.lib
+*.obj
+*.pdb
+/radio-subtitles.tsv
+
+# 本地依赖、游戏资源和日志
+/LocalizationPlus-Database-*/
+/LocalizationPlus-Database-*.zip
+/SixNG-*/
+/SixNG-*.zip
+*.sqlite
+*.sqlite-*
+*.rpf
+*.awc
+*.log

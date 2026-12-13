@@ -1,0 +1,208 @@
+#include "hotkeys.h"
+
+#include <algorithm>
+#include <charconv>
+#include <fstream>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+
+namespace radio_subtitles::local {
+namespace {
+
+Settings legacySettings(const fs::path& dir) {
+    Settings result;
+    const auto path = dir / L"self-radio.cfg";
+    if (!fs::exists(path)) return result;
+    std::ifstream in(path, std::ios::binary);
+    std::string name, folder, schema;
+    int quality = 0;
+    in >> schema >> std::quoted(folder) >> std::quoted(name)
+       >> result.enabled >> result.recursive >> result.random >> result.clock >> result.volume
+       >> result.useFilename >> result.replaceUnderscore >> quality >> result.subtitles >> result.music
+       >> result.speech >> result.localLyrics >> result.police;
+    for (auto& key : result.keys) in >> key;
+    if (!in || schema != "SelfRadio1" || quality < 0 || quality > 2 || name.empty() ||
+        result.volume < 0 || result.volume > 100) {
+        throw std::runtime_error("Invalid self-radio.cfg");
+    }
+    // 旧版配置在三个快捷键后结束，默认继续独立播放。
+    in >> std::ws;
+    if (!in.eof() && !(in >> result.nativeAudio)) throw std::runtime_error("Invalid audio output setting");
+    result.name = wide(name);
+    result.folder = wide(folder);
+    result.quality = static_cast<QualityMode>(quality);
+    return result;
+}
+
+std::string strip(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == text.npos) return {};
+    return std::string(text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1));
+}
+
+std::string lower(std::string text) {
+    for (auto& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return text;
+}
+
+using Field = std::pair<std::string, std::string>;
+std::vector<Field> fields(const Settings& v) {
+    auto flag = [](bool value) { return value ? "true" : "false"; };
+    constexpr std::array AMBIENT{"dim", "hide", "normal"};
+    constexpr std::array SUFFIXES{"keep", "known", "last"};
+    return {
+        {"Radio.Enabled", flag(v.enabled)}, {"Radio.Name", utf8(v.name)},
+        {"Radio.Logo", utf8(v.logo.native())}, {"Radio.UnlockThrillbilly", flag(v.unlockClub)},
+        {"Radio.AudioMode", v.nativeAudio ? "native" : "independent"},
+        {"Music.Folder", utf8(v.folder.native())}, {"Music.Recursive", flag(v.recursive)},
+        {"Music.Shuffle", flag(v.random)}, {"Music.RadioClock", flag(v.clock)},
+        {"Music.Volume", std::to_string(v.volume)},
+        {"Metadata.UseFilename", flag(v.useFilename)}, {"Metadata.ReplaceUnderscore", flag(v.replaceUnderscore)},
+        {"Metadata.QualitySuffix", SUFFIXES.at(static_cast<int>(v.quality))},
+        {"Subtitles.Enabled", flag(v.subtitles)}, {"Subtitles.Radio", flag(v.speech)},
+        {"Subtitles.Podcast", flag(v.podcast)}, {"Subtitles.Music", flag(v.music)},
+        {"Subtitles.SelfRadio", flag(v.localLyrics)}, {"Subtitles.Police", flag(v.police)},
+        {"Subtitles.AmbientDispatch", AMBIENT.at(static_cast<int>(v.ambient))},
+        {"Diagnostics.PoliceCapture", flag(v.policeCapture)},
+        {"Hotkeys.OpenSettings", hotkeyText(v.keys[0])}, {"Hotkeys.PreviousTrack", hotkeyText(v.keys[1])},
+        {"Hotkeys.NextTrack", hotkeyText(v.keys[2])}
+    };
+}
+
+void parse(Settings& v, const std::string& key, const std::string& raw) {
+    const auto value = lower(raw);
+    constexpr std::pair<const char*, bool Settings::*> FLAGS[]{
+        {"radio.enabled",&Settings::enabled}, {"radio.unlockthrillbilly",&Settings::unlockClub},
+        {"music.recursive",&Settings::recursive}, {"music.shuffle",&Settings::random},
+        {"music.radioclock",&Settings::clock}, {"metadata.usefilename",&Settings::useFilename},
+        {"metadata.replaceunderscore",&Settings::replaceUnderscore}, {"subtitles.enabled",&Settings::subtitles},
+        {"subtitles.radio",&Settings::speech}, {"subtitles.podcast",&Settings::podcast},
+        {"subtitles.music",&Settings::music}, {"subtitles.selfradio",&Settings::localLyrics},
+        {"subtitles.police",&Settings::police}, {"diagnostics.policecapture",&Settings::policeCapture}
+    };
+    for (auto [name, member] : FLAGS) {
+        if (key != name) continue;
+        if (value == "true" || value == "1") v.*member = true;
+        else if (value == "false" || value == "0") v.*member = false;
+        else throw std::runtime_error("Invalid switch: " + key);
+        return;
+    }
+    if (key == "radio.name") {
+        v.name = wide(raw);
+        if (v.name.empty() || v.name.size() > 48) throw std::runtime_error("Invalid radio name");
+    } else if (key == "radio.logo") v.logo = wide(raw);
+    else if (key == "music.folder") v.folder = wide(raw);
+    else if (key == "radio.audiomode") {
+        if (value != "native" && value != "independent") throw std::runtime_error("Invalid AudioMode");
+        v.nativeAudio = value == "native";
+    } else if (key == "metadata.qualitysuffix") {
+        if (value != "keep" && value != "known" && value != "last") throw std::runtime_error("Invalid QualitySuffix");
+        v.quality = value == "keep" ? QualityMode::Keep : value == "known" ? QualityMode::Known : QualityMode::Last;
+    } else if (key == "subtitles.ambientdispatch") {
+        if (value == "dim") v.ambient = AmbientDispatch::Dim;
+        else if (value == "hide") v.ambient = AmbientDispatch::Hide;
+        else if (value == "normal") v.ambient = AmbientDispatch::Normal;
+        else throw std::runtime_error("Invalid AmbientDispatch");
+    } else if (key == "music.volume") {
+        const auto end = value.data() + value.size();
+        const auto n = std::from_chars(value.data(), end, v.volume);
+        if (n.ec != std::errc{} || n.ptr != end || v.volume < 0 || v.volume > 100)
+            throw std::runtime_error("Invalid Volume");
+    } else throw std::runtime_error("Unknown config entry: " + key);
+}
+
+Settings readIni(const fs::path& path, bool allowKeyFallback = false) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open config.ini");
+    Settings v;
+    std::set<std::string> seen;
+    std::string section, line;
+    std::stringstream keys;
+    while (std::getline(input, line)) {
+        if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+        line = strip(line);
+        if (line.empty() || line.front() == ';' || line.front() == '#') continue;
+        if (line.front() == '[' && line.back() == ']') {
+            section = lower(strip(line.substr(1, line.size() - 2)));
+            continue;
+        }
+        if (section == "hotkeys") { keys << line << '\n'; continue; }
+        const auto eq = line.find('=');
+        const auto key = section + "." + lower(strip(line.substr(0, eq)));
+        if (eq == line.npos || !seen.insert(key).second || line.find('\0') != line.npos)
+            throw std::runtime_error("Malformed or duplicate setting: " + key);
+        parse(v, key, strip(line.substr(eq + 1)));
+    }
+    if (input.bad() || seen.empty()) throw std::runtime_error("Incomplete config.ini");
+    try {
+        v.keys = parseHotkeys(keys);
+    } catch (const std::exception& error) {
+        if (!allowKeyFallback) throw;
+        logError(error.what(), path);
+        logError("Using default shortcuts until the config is corrected");
+    }
+    return v;
+}
+
+}
+
+Settings loadSettings(const fs::path& dir, bool allowKeyFallback) {
+    if (fs::exists(dir / CONFIG_FILE)) return readIni(dir / CONFIG_FILE, allowKeyFallback);
+    auto v = legacySettings(dir);
+    v.podcast = v.speech;
+    if (fs::exists(dir / HOTKEY_FILE)) v.keys = readHotkeys(dir);
+    if (!validHotkeys(v.keys)) throw std::runtime_error("Invalid legacy hotkeys");
+    // 只在迁移时替换旧默认键，不能覆盖已经自定义的组合键。
+    if ((v.keys[0] & 0x7ff) == (CTRL_SHIFT | VK_F7)) {
+        auto next = v.keys;
+        next[0] = CTRL_ALT | '7';
+        if (validHotkeys(next)) v.keys = next;
+        else logError("Ctrl+Alt+7 already used by track controls, retaining legacy shortcut");
+    }
+    for (auto& k : v.keys) k &= 0x7ff;
+    return v;
+}
+
+void saveSettings(const fs::path& dir, const Settings& options) {
+    if (!validHotkeys(options.keys)) throw std::runtime_error("Invalid hotkeys");
+    const auto path = dir / CONFIG_FILE;
+    fs::create_directories(path.parent_path());
+    auto temp = path;
+    temp += ".tmp";
+    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    out << "; UTF-8  自电台与字幕。修改后请在设置中重新载入，或重启游戏。\n"
+           "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 可选 independent / native。\n"
+           "; 音量 0 至 100。QualitySuffix 可选 keep / known / last。\n"
+           "; Police 可单独关闭实验性警用字幕。PoliceCapture 仅用于诊断，会产生大量日志。\n"
+           "; 非通缉调度 AmbientDispatch 可选 dim（弱化）/ hide（隐藏）/ normal（正常）。\n"
+           "; 快捷键只在此文件编辑，7 为主键盘，NumPad7 为数字小键盘。\n";
+    std::string section;
+    for (const auto& [key, value] : fields(options)) {
+        const auto pos = key.find('.');
+        if (section != key.substr(0, pos)) {
+            section = key.substr(0, pos);
+            out << "\n[" << section << "]\n";
+        }
+        out << key.substr(pos + 1) << '=' << value << '\n';
+    }
+    out.close();
+    if (!out || readIni(temp) != options ||
+        !MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error("Cannot save config.ini");
+}
+
+void saveMenuChanges(const fs::path& dir, const Settings& previous, const Settings& options) {
+    // 面板只更新本次改过的字段，外部手动编辑的快捷键和路径不能被旧快照覆盖。
+    auto disk = fs::exists(dir / CONFIG_FILE) ? readIni(dir / CONFIG_FILE) : previous;
+    const auto before = fields(previous);
+    const auto after = fields(options);
+    for (std::size_t i = 0; i < after.size(); ++i) {
+        if (before[i] != after[i] && !after[i].first.starts_with("Hotkeys."))
+            parse(disk, lower(after[i].first), strip(after[i].second));
+    }
+    saveSettings(dir, disk);
+}
+
+}
