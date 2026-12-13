@@ -1,5 +1,6 @@
 #include "radio-logo.h"
 #include "logo-compat.h"
+#include "logo-binding.h"
 #include "vicehook-api.h"
 
 #include <algorithm>
@@ -17,9 +18,11 @@ using Create = std::uintptr_t(WINAPI*)(std::uint64_t, void*, UINT64, UINT64, voi
                                       void*, UINT64, UINT64);
 
 struct Logo {
-    bool checked{}, failed{}, missing{};
+    bool failed{}, missing{};
+    LogoTiming timing;
+    LogoBinding binding;
+    LogoResult last = LogoResult::Restored;
     LogoPixels* pixels{};
-    std::uintptr_t texture{}, entry{}, original{};
     ULONGLONG next{};
 };
 Logo logo;
@@ -72,46 +75,47 @@ bool exchange(std::uintptr_t entry, std::uintptr_t expected, std::uintptr_t next
         reinterpret_cast<void*>(next), reinterpret_cast<void*>(expected)) == reinterpret_cast<void*>(expected);
 }
 
-void publish(std::uintptr_t game, bool wanted) {
-    const auto slot = findSlot(game);
-    if (!slot || slot != logo.entry) logo.entry = logo.original = 0;
-    if (!slot) return;
-    const auto current = read<std::uintptr_t>(slot);
-    if (!wanted) {
-        if (logo.entry && current == logo.texture && logo.original && !exchange(slot, current, logo.original))
-            logError("Logo: original slot changed during restore");
-        logo.entry = logo.original = 0;
-        return;
+struct WheelTextures {
+    std::uintptr_t game;
+    std::uintptr_t slot() const { return findSlot(game); }
+    std::uintptr_t create() const { return createIcon(game); }
+    std::uintptr_t current(std::uintptr_t address) const { return read<std::uintptr_t>(address); }
+
+    LogoTexture inspect(std::uintptr_t object) const {
+        const auto view = object ? read<std::uintptr_t>(object + 0x28) : 0;
+        return {object, view, view ? read<std::uintptr_t>(view + 0x18) : 0};
     }
-    if (!current || current == logo.texture || !read<std::uintptr_t>(current + 0x28)) return;
-    if (!logo.texture) {
-        logo.texture = createIcon(game);
-        const auto view = read<std::uintptr_t>(logo.texture + 0x28);
-        if (!view || !read<std::uintptr_t>(view + 0x18)) {
-            logo.failed = true;
-            logError("Logo: texture creation failed");
-            return;
-        }
+
+    bool replace(std::uintptr_t address, std::uintptr_t expected, std::uintptr_t next) const {
+        return address == slot() && exchange(address, expected, next);
     }
-    if (slot == findSlot(game) && exchange(slot, current, logo.texture)) {
-        logo.entry = slot;
-        logo.original = current;
-        logError("Logo: wheel texture active");
+};
+
+LogoResult safeUpdate(std::uintptr_t game, bool wanted, ULONGLONG now) {
+    WheelTextures backend{game};
+    __try {
+        return wanted ? logo.binding.publish(backend, now) : logo.binding.restore(backend);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        logo.binding.retryAt = now + LogoBinding::RETRY_MS;
+        return LogoResult::Failed;
     }
 }
 
-bool safePublish(std::uintptr_t game, bool wanted) {
-    __try {
-        publish(game, wanted);
-        return true;
-    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
-                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
-        return false;
+void report(LogoResult result) {
+    if (result == logo.last && result != LogoResult::Attached) return;
+    logo.last = result;
+    switch (result) {
+    case LogoResult::Waiting: logError("Logo: waiting for a valid wheel slot, using original icon"); break;
+    case LogoResult::Attached: logError("Logo: fresh texture attached, wheel refresh requested"); break;
+    case LogoResult::Failed: logError("Logo: invalid texture or access failure, retry in 5s"); break;
+    case LogoResult::Changed: logError("Logo: slot changed during publication, retry in 5s"); break;
+    case LogoResult::RestoreFailed: logError("Logo: cannot safely restore changed slot"); break;
+    default: break;
     }
 }
 
 void prepare(std::uintptr_t game, const fs::path& path) {
-    logo.checked = true;
     if (!compatible(game)) throw std::runtime_error("Logo: unsupported texture functions");
     auto* pixels = static_cast<LogoPixels*>(VirtualAlloc(nullptr, sizeof(LogoPixels),
         MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
@@ -131,22 +135,38 @@ void prepare(std::uintptr_t game, const fs::path& path) {
 
 }
 
+void observeLogoScene(ULONGLONG now, bool loading, bool gameplay) {
+    logo.timing.observe(now, loading, gameplay);
+}
+
 void updateRadioLogo(std::uintptr_t game, std::uintptr_t manager, const fs::path& path) {
-    if (!manager || logo.failed || GetTickCount64() < logo.next) return;
-    logo.next = GetTickCount64() + 400;
+    const auto now = GetTickCount64();
+    if (!manager || logo.failed || !logo.timing.ready(now) || now < logo.next) return;
+    logo.next = now + 400;
     try {
-        if (!logo.checked && !path.empty()) prepare(game, path);
+        if (!logo.pixels && !path.empty()) prepare(game, path);
         if (!logo.pixels) return;
-        const bool wanted = useLogoSlot(manager, !path.empty());
+        const bool wanted = !path.empty() && useLogoSlot(manager, LogoRow::Check);
         if (!wanted && !logo.missing && !path.empty()) logError("Logo: slot unavailable, keeping original icons");
         logo.missing = !wanted;
-        if ((wanted || logo.entry) && !safePublish(game, wanted))
-            throw std::runtime_error("Logo: invalid texture state");
-        if (logo.failed) useLogoSlot(manager, false);
+        const auto result = safeUpdate(game, wanted, now);
+        report(result);
+        if (result == LogoResult::Attached || result == LogoResult::Active) {
+            const bool refresh = logo.timing.refresh || result == LogoResult::Attached;
+            if (useLogoSlot(manager, refresh ? LogoRow::Refresh : LogoRow::Attach)) {
+                if (logo.timing.refresh && result == LogoResult::Active)
+                    logError("Logo: existing texture verified after loading, wheel refresh requested");
+                logo.timing.refresh = false;
+                return;
+            }
+        }
+        useLogoSlot(manager, LogoRow::Restore);
+        if (wanted && logo.binding.entry && safeUpdate(game, false, now) == LogoResult::RestoreFailed)
+            report(LogoResult::RestoreFailed);
     } catch (const std::exception& error) {
         logo.failed = true;
         logError(error.what(), path);
-        if (logo.pixels) useLogoSlot(manager, false);
+        useLogoSlot(manager, LogoRow::Restore);
     }
 }
 

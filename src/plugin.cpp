@@ -1,4 +1,5 @@
 #include "radio-state.h"
+#include "radio-logo.h"
 #include "local-runtime.h"
 #include "settings-hud.h"
 #include "radio-probe.h"
@@ -187,6 +188,8 @@ void runSubtitles() {
         const HWND gameWindow = findGameWindow(now);
         local::updateSettings(gameWindow == GetForegroundWindow() ? gameWindow : nullptr, now);
         const char* reason = radio_subtitles::subtitleBlockReason(gameBase);
+        local::observeLogoScene(now, reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW,
+                                reason == nullptr);
         if (now >= nextLocal) {
             nextLocal = now + READ_INTERVAL_MS;
             bool available = false;

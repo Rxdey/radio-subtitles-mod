@@ -5,6 +5,8 @@
 
 namespace radio_subtitles {
 
+inline constexpr char LOADING_VIEW[] = "loading or screen transition";
+
 struct RadioSnapshot {
     std::uint32_t stationHash = 0;
     std::uint32_t trackHash = 0;

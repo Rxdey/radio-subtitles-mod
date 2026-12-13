@@ -239,7 +239,7 @@ const char* subtitleBlockReason(std::uintptr_t gameBase) {
     if ((canReadLoading && readNative(GET_IS_LOADING_SCREEN_ACTIVE)) ||
         (canReadFaded && readNative(IS_SCREEN_FADED_OUT)) ||
         (canReadFading && readNative(IS_SCREEN_FADING_OUT))) {
-        return "loading or screen transition";
+        return LOADING_VIEW;
     }
 
     static const bool canReadGameplayCamera = nativeExists(IS_GAMEPLAY_CAM_RENDERING);
@@ -256,7 +256,7 @@ const char* subtitleBlockReason(std::uintptr_t gameBase) {
 bool playbackPaused(std::uintptr_t gameBase, const char* viewReason) {
     // 只有载入和实际暂停标志冻结电台时钟。轮盘、非游玩镜头等只影响字幕可见性。
     if (!viewReason) return false;
-    if (std::string_view(viewReason) == "loading or screen transition") return true;
+    if (std::string_view(viewReason) == LOADING_VIEW) return true;
     for (std::size_t i = 1; i < MENU_FLAGS.size(); ++i) {
         if (readValue<std::uint8_t>(gameBase + MENU_FLAGS[i]).value_or(0)) return true;
     }

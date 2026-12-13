@@ -8,7 +8,9 @@ constexpr unsigned LOGO_WIDTH = 256;
 using LogoPixels = std::array<BYTE, LOGO_WIDTH * LOGO_WIDTH * 4>;
 
 void readLogo(const fs::path& file, LogoPixels& pixels);
-bool useLogoSlot(std::uintptr_t manager, bool enable);
+enum class LogoRow { Check, Attach, Refresh, Restore };
+bool useLogoSlot(std::uintptr_t manager, LogoRow action);
+void observeLogoScene(ULONGLONG now, bool loading, bool gameplay);
 void updateRadioLogo(std::uintptr_t game, std::uintptr_t manager, const fs::path& path);
 
 }

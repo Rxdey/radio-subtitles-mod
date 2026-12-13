@@ -14,7 +14,7 @@
 
 ## 安装与升级
 
-1. 退出游戏，从 [GitHub Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v0.1.0-larp.zip`。选择发行附件，源码压缩包不含插件。
+1. 退出游戏，从 [GitHub Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v0.1.1-larp.zip`。选择发行附件，源码压缩包不含插件。
 2. 解压到 **Larp 启动器根目录**，让包里的 `bin`、`mods` 和已有的同名文件夹合并。解压后应能看到 `bin/xinput1_4.dll`、`mods/ViceHook.dll` 和 `mods/radio-subtitles.asi`。
 3. 正常启动游戏，原版电台和警用字幕默认开启。按 **Ctrl+Alt+7** 设置自电台，或在「字幕显示」中单独关闭「警用无线电（实验）」。
 
@@ -183,7 +183,7 @@ sixng.exe audio audio --game $game --work $work --limit 1
 
 脚本只读访问游戏音频包。相同游戏版本可复用 `build/police-radio-diagnostics/` 内的指纹缓存，后续执行 `.\build.ps1 -Check -ViceHookRoot 'D:\Games\Larp'` 即可。修改音频来源或指纹生成规则后需重新传入 `-Game` 和 `-AudioIndex`。
 
-`-Check` 运行测试。`-ViceHookRoot` 从已有的 Larp 安装中读取兼容的 `bin/xinput1_4.dll` 和 `mods/ViceHook.dll`，生成 `build/radio-subtitles-v0.1.0-larp.zip`。省略此参数只构建主插件及资源。脚本不会写入游戏目录。
+`-Check` 运行测试。`-ViceHookRoot` 从已有的 Larp 安装中读取兼容的 `bin/xinput1_4.dll` 和 `mods/ViceHook.dll`，生成 `build/radio-subtitles-v0.1.1-larp.zip`。省略此参数只构建主插件及资源。脚本不会写入游戏目录。
 
 ### 开发诊断
 

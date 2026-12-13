@@ -229,7 +229,8 @@ bool restoreClub(unsigned index, unsigned total, unsigned visible) {
 
 }
 
-bool useLogoSlot(std::uintptr_t manager, bool enable) {
+bool useLogoSlot(std::uintptr_t manager, LogoRow action) {
+    bool enable = action != LogoRow::Restore;
     // 纹理只能借用未在轮盘显示的藏金窟图标槽。绝不改写原台 UI 行和音频资源。
     static std::uintptr_t previousArt{};
     const auto table = read<Table>(manager + TABLE);
@@ -250,6 +251,8 @@ bool useLogoSlot(std::uintptr_t manager, bool enable) {
         unsigned id{};
         if (!asset || !readBytes(asset + 8, &id, sizeof(id)) || id == 0x914c61b6) enable = false;
     }
+    // 先检查借用条件，纹理发布成功前不能让轮盘引用空槽。
+    if (action == LogoRow::Check) return enable;
     if (!enable) {
         if (previousArt && ours->art == VAULT_ART) {
             ours->art = previousArt;
@@ -260,6 +263,9 @@ bool useLogoSlot(std::uintptr_t manager, bool enable) {
     if (ours->art != VAULT_ART) {
         previousArt = ours->art;
         ours->art = VAULT_ART;
+        set(manager + DIRTY, BYTE{1});
+    } else if (action == LogoRow::Refresh) {
+        // 纹理表重建后图标 ID 可能没变，仍需刷新轮盘缓存。
         set(manager + DIRTY, BYTE{1});
     }
     return true;

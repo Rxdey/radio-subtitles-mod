@@ -17,7 +17,7 @@ $files = [ordered]@{
 foreach ($source in $files.Values) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing package file: $source" }
 }
-$dest = Join-Path $build 'radio-subtitles-v0.1.0-larp.zip'
+$dest = Join-Path $build 'radio-subtitles-v0.1.1-larp.zip'
 $temp = "$dest.$([guid]::NewGuid()).tmp"
 try {
     $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')

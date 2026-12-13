@@ -1,6 +1,7 @@
 #include "native-frame.h"
 #include "radio-logo.h"
 #include "logo-compat.h"
+#include "logo-binding.h"
 #include "local-audio.h"
 #include "wave-fixture.h"
 
@@ -171,10 +172,18 @@ void checkRoute() {
     check(syncClub(f.manager, true) == WheelResult::Available &&
         *reinterpret_cast<unsigned*>(f.manager + 0x964) == 24 &&
         *reinterpret_cast<std::uintptr_t*>(f.manager + 0x40 + 23 * 8) == f.club, "both stations coexist");
-    check(useLogoSlot(f.manager, true) && *reinterpret_cast<UINT64*>(f.rows + 32) == VAULT_ART,
+    check(useLogoSlot(f.manager, LogoRow::Check) && *reinterpret_cast<UINT64*>(f.rows + 32) == 123,
+        "checking must keep original logo");
+    check(useLogoSlot(f.manager, LogoRow::Attach) && *reinterpret_cast<UINT64*>(f.rows + 32) == VAULT_ART,
         "logo key on custom row");
+    put(f.manager + 0x978, BYTE{0});
+    check(useLogoSlot(f.manager, LogoRow::Refresh) && *reinterpret_cast<BYTE*>(f.manager + 0x978) == 1,
+        "refresh cached wheel after scene reload");
+    check(!useLogoSlot(f.manager, LogoRow::Restore) && *reinterpret_cast<UINT64*>(f.rows + 32) == 123,
+        "fallback to prior artwork");
+    check(useLogoSlot(f.manager, LogoRow::Attach), "reattach");
     put(f.other + 0x808, 0x914c61b6u);
-    check(!useLogoSlot(f.manager, true) && *reinterpret_cast<UINT64*>(f.rows + 32) == 123,
+    check(!useLogoSlot(f.manager, LogoRow::Attach) && *reinterpret_cast<UINT64*>(f.rows + 32) == 123,
         "visible Vault must block custom logo");
     put(f.other + 0x808, 1u);
     put(f.manager + 0xf60, f.club);
@@ -230,6 +239,71 @@ void checkRoute() {
         syncClub(f.manager, false) == WheelResult::Disabled && f.sync(false) == WheelResult::Disabled, "reuse UI row");
     f.verifyRestored(1);
     check(*reinterpret_cast<unsigned*>(f.rows) == THRILLBILLY, "original UI lost");
+}
+
+// 模拟游戏重新加载时更换槽位、复用对象地址和创建失败。
+struct TestTextures {
+    std::uintptr_t address = 10, value = 1;
+    unsigned creates = 0;
+    bool failed = false, changed = false;
+    std::array<LogoTexture, 12> textures{};
+
+    TestTextures() { textures[1] = {1, 11, 101}; }
+    std::uintptr_t slot() const { return address; }
+    std::uintptr_t current(std::uintptr_t id) const { return id == address ? value : 0; }
+    LogoTexture inspect(std::uintptr_t id) const { return textures.at(id); }
+    std::uintptr_t create() {
+        const std::uintptr_t id = 2 + creates++;
+        if (failed) return 0;
+        textures.at(id) = {id, id + 10, id + 100};
+        return id;
+    }
+    bool replace(std::uintptr_t id, std::uintptr_t expected, std::uintptr_t next) {
+        if (changed || address != id || value != expected) return false;
+        value = next;
+        return true;
+    }
+};
+
+void checkLogoBinding() {
+    LogoTiming timing;
+    timing.observe(10, true, false);
+    timing.observe(20, false, false);
+    check(!timing.ready(3000), "do not attach to loading screen");
+    timing.observe(3000, false, true);
+    check(!timing.ready(4199) && timing.ready(4200) && timing.refresh, "wait for stable scene");
+    timing.refresh = false;
+    timing.observe(4300, false, false);
+    timing.observe(4400, false, true);
+    check(timing.ready(4400) && !timing.refresh, "menu must not reload texture");
+    timing.observe(4500, true, false);
+    timing.observe(4800, false, true);
+    check(!timing.ready(5999) && timing.ready(6000) && timing.refresh, "recheck after transition");
+
+    TestTextures backend;
+    LogoBinding binding;
+    check(binding.publish(backend, 6000) == LogoResult::Attached && backend.value == 2, "new logo");
+    check(binding.publish(backend, 6400) == LogoResult::Active && backend.creates == 1, "reuse healthy texture");
+    backend.textures[2].resource = 0;
+    check(binding.publish(backend, 7000) == LogoResult::Cooldown &&
+          binding.restore(backend) == LogoResult::Restored && backend.value == 1, "restore on stale resource");
+    backend.failed = true;
+    check(binding.publish(backend, 11000) == LogoResult::Failed && backend.value == 1, "failed creation");
+    check(binding.publish(backend, 15000) == LogoResult::Cooldown && backend.creates == 2, "retry throttle");
+    backend.failed = false;
+    check(binding.publish(backend, 16000) == LogoResult::Attached && backend.value == 4, "recover after failure");
+    backend.textures[4].view++;
+    check(binding.publish(backend, 22000) == LogoResult::Attached && backend.value == 5, "changed texture view");
+    check(binding.restore(backend) == LogoResult::Restored && backend.value == 1, "keep original across rebuild");
+    check(binding.publish(backend, 28000) == LogoResult::Attached, "re-enable");
+    backend.address = 0;
+    check(binding.publish(backend, 33000) == LogoResult::Waiting, "slot unavailable");
+    backend.address = 20;
+    backend.value = 1;
+    check(binding.publish(backend, 34000) == LogoResult::Attached && backend.value == 7, "new slot, fresh object");
+    backend.value = 1;
+    backend.changed = true;
+    check(binding.publish(backend, 40000) == LogoResult::Changed && backend.value == 1, "concurrent replacement");
 }
 
 void checkLookup() {
@@ -299,11 +373,12 @@ int main() {
         checkSongLabels();
         checkOptions();
         checkLookup();
+        checkLogoBinding();
         checkRoute();
         LogoPixels pixels{};
         readLogo(fs::absolute(L"self-radio/logo.png"), pixels);
         check(pixels[3] == 0 && pixels[4 * (128 * 256 + 128) + 3] == 255, "logo alpha");
-        std::cout << "Checked vehicle exit, re-entry, radio off, native wheel, restore, legacy config, station isolation, live retune, mono/stereo and clock.\n";
+        std::cout << "Checked logo recovery, fallback, vehicle exit, re-entry, radio off, native wheel, restore, legacy config, station isolation, live retune, mono/stereo and clock.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
