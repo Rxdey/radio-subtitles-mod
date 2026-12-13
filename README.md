@@ -14,7 +14,7 @@
 
 ## 安装与升级
 
-1. 退出游戏，从 GitHub Releases 下载 `radio-subtitles-v0.1.0-larp.zip`。选择发行附件，源码压缩包不含插件。
+1. 退出游戏，从 [GitHub Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v0.1.0-larp.zip`。选择发行附件，源码压缩包不含插件。
 2. 解压到 **Larp 启动器根目录**，让包里的 `bin`、`mods` 和已有的同名文件夹合并。解压后应能看到 `bin/xinput1_4.dll`、`mods/ViceHook.dll` 和 `mods/radio-subtitles.asi`。
 3. 正常启动游戏，原版电台和警用字幕默认开启。按 **Ctrl+Alt+7** 设置自电台，或在「字幕显示」中单独关闭「警用无线电（实验）」。
 
@@ -201,3 +201,9 @@ sixng.exe audio audio --game $game --work $work --limit 1
 | [Our Radio v0.2.0](https://github.com/Salutatorian/our-radio/tree/v0.2.0) | 自电台轮盘布局参考 |
 | [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) · [VI-Patch](https://github.com/ZiZc3/VI-Patch) | 新增电台、图标纹理和原生混音方案参考 |
 | [stb_vorbis](https://github.com/nothings/stb/blob/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c) · [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4) | 构建使用的 Vorbis 解码和函数挂钩组件，随插件保留 `radio-subtitles-licenses.txt` |
+
+## 许可证
+
+本项目的原创代码采用 [MIT 许可证](https://github.com/Rxdey/radio-subtitles-mod/blob/main/LICENSE)。使用或分发时请保留版权声明和许可文本。
+
+第三方组件、字幕、歌词和游戏资源的权利归各自权利人所有，不在本项目的 MIT 授权范围内。整合包中的许可与署名文件请一并保留。

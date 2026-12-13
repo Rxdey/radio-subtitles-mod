@@ -11,6 +11,7 @@ $files = [ordered]@{
     'mods/self-radio/default-logo.png' = Join-Path $build 'self-radio/logo.png'
     'ViceHook-LICENSE.txt' = Join-Path $PSScriptRoot 'third-party/vicehook/LICENSE'
     'ViceHook-NOTICE.md' = Join-Path $PSScriptRoot 'third-party/vicehook/NOTICE.md'
+    'radio-subtitles-LICENSE.txt' = Join-Path $PSScriptRoot 'LICENSE'
     'radio-subtitles-README.md' = Join-Path $PSScriptRoot 'README.md'
 }
 foreach ($source in $files.Values) {
