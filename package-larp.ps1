@@ -17,7 +17,11 @@ $files = [ordered]@{
 foreach ($source in $files.Values) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing package file: $source" }
 }
-$dest = Join-Path $build 'radio-subtitles-v0.1.1-larp.zip'
+$binary = [System.Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($files['mods/radio-subtitles.asi']))
+if (!$binary.Contains('radioSubtitlesCaptureDisabledV1') -or $binary.Contains('Probe station=') -or $binary.Contains('active subtitle %d')) {
+    throw 'Refusing to package a development build. Run build.ps1 -ViceHookRoot with the Larp directory.'
+}
+$dest = Join-Path $build 'radio-subtitles-v0.2.0-larp.zip'
 $temp = "$dest.$([guid]::NewGuid()).tmp"
 try {
     $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')

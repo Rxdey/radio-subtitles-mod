@@ -1,5 +1,7 @@
 #include "police-capture.h"
 #include "police-match.h"
+#include "police-voice-index.h"
+#include "police-trace.h"
 #include "dispatch-missing.h"
 #include "police-runtime.h"
 #include <fstream>
@@ -139,6 +141,26 @@ bool checkCaptionReasons() {
         hasResult("officer seq=7 ", "before-overlay-resume") && hasResult("dispatch seq=2 ", "empty-dispatch-text");
 }
 
+bool checkAirUnit() {
+    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEvents);
+    const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
+    dispatchEvents.clear();
+    for (const auto name : {"air_unit_one_dispatch_arrived_on_scene_01", "air_unit_two_dispatch_en_route_01",
+                            "air_unit_gen_dispatch_en_route_01", "dispatch_boat_chase_01"}) {
+        const bool air = std::string_view(name).starts_with("air_unit_");
+        PoliceSubtitles subs;
+        officerEvents = {{1, 40000, 2000, name}};
+        subs.poll(game, 40000, 0, false);
+        if (subs.display(40000)[0].text) return false;
+        officerEvents.push_back({2, 41000, 2000, name});
+        subs.poll(game, 41000, 0, true);
+        const auto row = subs.display(41000)[0];
+        if (!row.text || row.speaker != (air ? PoliceSpeaker::Air : PoliceSpeaker::Officer) ||
+            !std::string_view(row.text).starts_with(air ? "空警 | " : "警员 | ")) return false;
+    }
+    return true;
+}
+
 bool checkAmbient() {
     const void* marker = reinterpret_cast<const void*>(readPoliceRadioEvents);
     const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
@@ -188,6 +210,72 @@ bool checkEvidence() {
     for (unsigned t = 1100; t <= 5000; t += 100)
         if (hit(3, 1, t, t)) return false;
     return !hit(4, 2, 111, 5000) && !hit(4, 3, 112, 5010);
+}
+
+bool checkDispatchVariants() {
+    constexpr std::pair<const char*, const char*> cases[] = {
+        {"Available engines please report to Mount Kalaga Park, reports of fire.",
+         "接报称卡拉加山地公园发生火灾，请空闲消防车赶往现场。"},
+        {"Support required at Capri. Requesting any available units to Capri.",
+         "卡普里需要支援。请空闲警组赶往卡普里。"},
+        {"We appear to have burglary Downtown.", "市中心疑似发生入室盗窃。"},
+        {"Getting reports of an assault on a corpse, caller said victim is a mixed ethnicity female.",
+         "接报称发生侮辱尸体，报警人称受害人为混合族裔女性。"},
+        {"She's wearing a light colored hospital gown.", "嫌疑人身穿浅色病号服。"},
+        {"He's wearing a heather grey denim jacket.", "嫌疑人身穿麻灰色牛仔夹克。"},
+        {"They're wearing a brightly colored jacket and a striped tshirt.", "嫌疑人身穿鲜艳的夹克和条纹T恤。"},
+        {"All units, suspect ID'd as Lucia Caminos, repeat offender.", "各单位注意，嫌疑人为惯犯露西娅·卡米诺斯。"},
+        {"Repeat: Tracker signal restored, standby for further details.", "重复，跟踪器信号已恢复，请等候进一步消息。"},
+        {"Getting reports of looting in VC International Airport.", "接报称，罪恶城国际机场发生哄抢。"},
+        {"Suspect just passed J.C. Anglin United States Courthouse.", "嫌疑人刚刚经过安格林联邦法院。"},
+        {"Suspect has passed Get Bento!.", "嫌疑人刚刚经过来份便当。"},
+        {"Suspect just passed A and L Surf Mart.", "嫌疑人刚刚经过A与L冲浪用品店。"},
+        {"Suspect just passed the fire station.", "嫌疑人刚刚经过消防站。"},
+        {"Suspect reportedly now wearing a motorcycle helmet.", "嫌疑人现在戴着摩托车头盔。"},
+        {"Suspect's vehicle is a 1980s Albany Devanity.", "嫌疑车辆为1980年代款亚班尼虚华。"},
+        {"Suspect is heading North East doing 90mph.", "嫌疑人车速达到90英里/小时，向东北行进。"},
+        {"Units initiating road closure on 628 and 27.", "628号公路与27号公路交叉口，正在封闭道路。"},
+        {"Possible shots fired at the bank in Little Cuba.", "小古巴的银行，可能有枪声。"},
+        {"Air one please repeat.", "空中一队，请重复。"},
+        {"He's wearing a gang affiliated polo.", "嫌疑人身穿带帮派标志的翻领短袖衫。"},
+        {"He's approximately 5'0 and wearing a distressed fleece.", "男性，身高约152厘米，身穿破旧的抓绒衫。"},
+        {"They're wearing a multi-colored bomber jacket and cargo shorts.", "嫌疑人身穿彩色飞行夹克和工装短裤。"},
+        {"They're wearing a gang affiliated firefighter coat and romper.", "嫌疑人身穿带帮派标志的消防外套和连体短裤。"},
+        {"3-9-7 you're closest. Respond and assist on scene.", "3-9-7号警组，你们离现场最近。请赶往现场支援。"},
+        {"I did not copy 5-5-8.", "5-5-8号警组，没听清你们的通话。"},
+        {"4-1-2 air support is en route.", "4-1-2号警组，空中支援正在赶来。"},
+        {"10-4. Air support is en route.", "收到，空中支援正在赶来。"},
+        {"Fire response required at Saint Attaway Islands immediately.", "请消防队立即赶往圣阿塔威群岛。"},
+        {"EMS required at La Perle immediately.", "请急救人员立即赶往珍珠区。"},
+        {"We are receiving reports of an assault Downtown.", "接报称，市中心发生袭击。"},
+        {"We've got a black male who was assaulted on Bobcat Key.", "一名黑人男性在山猫礁岛遭到袭击。"},
+        {"Getting reports of a theft in Mile Zero Airbase.", "接报称，零英里空军基地发生盗窃。"},
+        {"Getting reports of a drunk driver in VC International Airport.", "接报称，罪恶城国际机场发生酒驾事件。"},
+        {"We have reports of an assault. Sending EMS to the scene, victim is reported to be a black male.",
+         "接报称发生袭击。正派急救人员赶往现场，据报受害人为黑人男性。"},
+        {"Still no reports of any suspect movement. Units, continue to sweep.", "仍未收到嫌疑人的行踪报告。各警组继续搜查。"},
+    };
+    for (const auto& [raw, expected] : cases) {
+        const auto value = localizeDispatchText(raw);
+        if (value.text != expected || needsDispatchTranslation(raw, value)) {
+            std::cerr << raw << " => " << value.text << '\n';
+            return false;
+        }
+    }
+    const auto speed = localizeDispatchText("Suspect is heading North East doing 90mph.");
+    if (speed.text.substr(speed.variables[0].offset, speed.variables[0].length) != "90英里/小时" ||
+        speed.text.substr(speed.variables[1].offset, speed.variables[1].length) != "向东北") return false;
+    // 未知速度和无关句子不得被动态变量吞掉。
+    constexpr auto unknown = "Suspect just hit 999mph.";
+    if (localizeDispatchText(unknown).text != unknown) return false;
+    // 跨分句组合时，三段高亮应分别落在地名、案情和受害人特征上。
+    const auto alert = localizeDispatchText("Units on the Rialto Islands be advised, we have reports of a shooting. "
+        "Victim is an asian female. Suspect still at large.");
+    const auto area = alert.variables[0], crime = alert.variables[1], victim = alert.variables[2];
+    return alert.text == "里亚托群岛各警组注意，接报称发生枪击。受害人为亚裔女性。嫌疑人仍在逃。" &&
+        alert.text.substr(area.offset, area.length) == "里亚托群岛" &&
+        alert.text.substr(crime.offset, crime.length) == "枪击" &&
+        alert.text.substr(victim.offset, victim.length) == "亚裔女性";
 }
 
 bool checkText() {
@@ -258,16 +346,49 @@ bool replay(const char* file) {
     return total && !missing;
 }
 
+bool checkTrace() {
+    using namespace police_runtime;
+    static_assert(lookupVoiceBank(0x681A17000ull).voice == 0xe24738a3u);
+    static_assert(lookupVoiceBank(0x681A17000ull).group == 6);
+    static_assert(lookupVoiceBank(0x5935e0000ull).container == 0xd8ca7480u);
+    static_assert(lookupVoiceBank(0).group == 0 && lookupVoiceBank(UINT64_MAX).group == 0);
+    for (const auto& item : VOICE_BANKS) {
+        if (!item.voice || item.group < 1 || item.group > 7 || lookupVoiceBank(item.bank).voice != item.voice)
+            return false;
+    }
+    DispatchTrace trace{4, 0x1234, 100, 105, 3, 4, {0x89abcdefu, 0, true}, true, false};
+    const auto message = formatDispatchTrace(trace, 7, 110, 2200, 5);
+    const std::string_view line(message.data());
+    if (!line.starts_with("[PoliceDispatchPlayback] seq=7 tick=110 duration=2200 line=4") ||
+        line.find("selection=observed rule=0x89ABCDEF variant=0 route=alternate") == line.npos ||
+        traceToken(0) || traceToken(4) == traceToken(5)) return false;
+    trace.ambiguous = true;
+    const auto ambiguous = formatDispatchTrace(trace, 8, 120, 2200, 6);
+    const auto unknown = formatDispatchTrace({}, 9, 130, 2200, 7);
+    return std::string_view(ambiguous.data()).find("selection=ambiguous") != line.npos &&
+        std::string_view(unknown.data()).find("selection=unknown rule=0x00000000 variant=-1") != line.npos;
+}
+
 int main(int argc, char** argv) {
+    if (!checkTrace()) {
+        std::cerr << "Police trace verification failed\n";
+        return 1;
+    }
     using namespace police_runtime;
     if (enabled() || diagnostics() || select(false, true, true) != Mode::Off ||
         select(true, false, true) != Mode::Off || select(true, true, false) != Mode::Subtitles) return 1;
     mode = select(true, true, true);
+#ifdef RADIO_PUBLIC_BUILD
+    if (!enabled() || diagnostics() || allowedMode(Mode::Diagnostics) != Mode::Subtitles) return 1;
+    std::puts("Public build: capture disabled even with legacy PoliceCapture=true.");
+    // 只在离线测试进程内模拟诊断状态，继续验证事件过滤和漏译回放。
+    mode = Mode::Diagnostics;
+#endif
     if (!enabled() || !diagnostics()) return 1;
     bool ok = true;
     for (int i = 1; i < argc; ++i) ok = replay(argv[i]) && ok;
     if (!ok) return 2;
-    if (!checkCapture() || !checkCaptionReasons() || !checkAmbient() || !checkEvidence() || !checkText()) {
+    if (!checkCapture() || !checkCaptionReasons() || !checkAirUnit() || !checkAmbient() || !checkEvidence() || !checkDispatchVariants() || !checkText()) {
         for (const auto& row : logRows) {
             std::puts(row.c_str());
         }

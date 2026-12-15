@@ -23,8 +23,16 @@ constexpr ULONGLONG AMBIENT_FADE_MS = 800;
 constexpr float AMBIENT_ALPHA = 0.38f;
 constexpr ULONGLONG MAX_EVENT_DELAY_MS = 1400;
 
+// 空警和地面警员共用指纹事件序号，日志保留原始通道，另记显示角色。
 const char* speakerName(PoliceSpeaker speaker) {
-    return speaker == PoliceSpeaker::Officer ? "officer" : "dispatch";
+    return speaker == PoliceSpeaker::Dispatch ? "dispatch" : "officer";
+}
+
+std::string_view airPrefix(std::string_view label) {
+    for (std::string_view prefix : {"air_unit_one_dispatch_", "air_unit_two_dispatch_", "air_unit_gen_dispatch_"}) {
+        if (label.starts_with(prefix)) return prefix;
+    }
+    return {};
 }
 
 void logCaptionEvent(PoliceSpeaker speaker, std::uint64_t sequence, ULONGLONG startedAt,
@@ -32,8 +40,9 @@ void logCaptionEvent(PoliceSpeaker speaker, std::uint64_t sequence, ULONGLONG st
     if (!police_runtime::diagnostics()) return;
     char message[192]{};
     std::snprintf(message, sizeof(message),
-        "[PoliceSubtitle] source=%s seq=%llu start=%llu tick=%llu result=%s",
-        speakerName(speaker), sequence, startedAt, now, result);
+        "[PoliceSubtitle] source=%s seq=%llu start=%llu tick=%llu result=%s role=%s",
+        speakerName(speaker), sequence, startedAt, now, result,
+        speaker == PoliceSpeaker::Air ? "air" : speakerName(speaker));
     logLine(message);
 }
 
@@ -68,13 +77,10 @@ const char* policeCaptionFor(const char* name) {
     }
     std::string_view label(name);
     std::string air;
-    for (std::string_view prefix : {"air_unit_one_dispatch_", "air_unit_two_dispatch_", "air_unit_gen_dispatch_"}) {
-        if (label.starts_with(prefix)) {
-            air = "air_";
-            air.append(label.substr(prefix.size()));
-            label = air;
-            break;
-        }
+    if (const auto prefix = airPrefix(label); !prefix.empty()) {
+        air = "air_";
+        air.append(label.substr(prefix.size()));
+        label = air;
     }
     // 这些名称只验证了语音类别。方括号用于标明事件提示，避免把它当逐字译文。
     static constexpr std::pair<std::string_view, const char*> captions[] = {
@@ -89,7 +95,8 @@ const char* policeCaptionFor(const char* name) {
 }
 
 DispatchText formatPoliceCaption(PoliceSpeaker speaker, DispatchText text) {
-    const std::string_view prefix = speaker == PoliceSpeaker::Officer ? "警员 | " : "调度 | ";
+    const std::string_view prefix = speaker == PoliceSpeaker::Air ? "空警 | " :
+        speaker == PoliceSpeaker::Officer ? "警员 | " : "调度 | ";
     text.text.insert(0, prefix);
     for (auto& range : text.variables) {
         if (range.length) {
@@ -116,7 +123,7 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
     // 调度由实际播报事件确认，通缉结束时只清除待显示的警员提示。
     if (!showOfficers) {
         std::erase_if(pending_, [now](const Caption& caption) {
-            if (caption.speaker != PoliceSpeaker::Officer) return false;
+            if (caption.speaker == PoliceSpeaker::Dispatch) return false;
             logCaptionEvent(caption.speaker, caption.sequence, caption.startedAt, now, "pursuit-ended");
             return true;
         });
@@ -142,10 +149,10 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
         if (start < resumeAfter) {
             return "before-overlay-resume";
         }
-        if (speaker == PoliceSpeaker::Officer && !showOfficers) {
+        if (speaker != PoliceSpeaker::Dispatch && !showOfficers) {
             return "outside-pursuit";
         }
-        if (speaker == PoliceSpeaker::Officer && start < pursuitStartedAt_) {
+        if (speaker != PoliceSpeaker::Dispatch && start < pursuitStartedAt_) {
             return "before-pursuit";
         }
         return start <= now && now - start > MAX_EVENT_DELAY_MS ? "event-too-old" : nullptr;
@@ -155,7 +162,9 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
         const auto count = readEvents_(lastSequence_, events.data(), static_cast<unsigned>(events.size()));
         for (unsigned index = 0; index < std::min<std::size_t>(count, events.size()); ++index) {
             const auto& event = events[index];
-            constexpr auto speaker = PoliceSpeaker::Officer;
+            // 只认发话方前缀，避免把调度呼叫空中支援或水上追捕误标成专属警组。
+            const auto speaker = event.name && !airPrefix(event.name).empty() ?
+                PoliceSpeaker::Air : PoliceSpeaker::Officer;
             advanceSequence(speaker, lastSequence_, event.sequence, now);
             const char* reason = filterReason(speaker, event.startedAt);
             const char* text = policeCaptionFor(event.name);

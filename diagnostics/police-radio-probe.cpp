@@ -3,6 +3,8 @@
 #include "police-radio-events.h"
 #include "police-capture.h"
 #include "police-match.h"
+#include "police-voice-index.h"
+#include "police-trace.h"
 #include "dispatch-text-probe.h"
 #include "dispatch-playback.h"
 
@@ -256,12 +258,16 @@ HRESULT WINAPI observeEnqueue(void* connection, const CommandId* command, std::u
                     matchedClips.fetch_add(1, std::memory_order_relaxed);
                 }
                 if (!police_runtime::diagnostics()) return status;
-                char message[256]{};
+                const auto resource = police_runtime::lookupVoiceBank(clip.bank);
+                const auto duration = static_cast<unsigned>(static_cast<std::uint64_t>(clip.samples) * 1000 / clip.rate);
+                char message[640]{};
                 std::snprintf(message, sizeof(message),
                     "[PoliceRadioProbe] decoder match: %s bank=0x%llX stream=0x%08X decoder=%u samples=%u rate=%u "
-                    "seq=%llu tick=%llu connection=%p",
+                    "seq=%llu tick=%llu connection=%p duration=%u container=0x%08X voiceHash=0x%08X group=G%u "
+                    "packetSeq=%u packetContext=%016llX",
                     clip.name, static_cast<unsigned long long>(clip.bank), clip.stream, id.stream,
-                    clip.samples, clip.rate, sequence, now, connection);
+                    clip.samples, clip.rate, sequence, now, connection, duration, resource.container, resource.voice,
+                    resource.group, id.sequence, police_runtime::traceToken(id.context));
                 logLine(message);
             }
         }
@@ -419,7 +425,7 @@ extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEvents(
 
 extern "C" __declspec(dllexport) void WINAPI configurePoliceRadioV1(police_runtime::Mode next) {
     static bool workerStarted = false;
-    police_runtime::mode.store(next);
+    police_runtime::mode.store(police_runtime::allowedMode(next));
     if (!police_runtime::diagnostics()) {
         captureGeneration.store(0);
         return;
@@ -439,6 +445,7 @@ extern "C" __declspec(dllexport) void WINAPI configurePoliceRadioV1(police_runti
 
 void police_runtime::configure(HMODULE module, Mode next) {
     static bool initialized = false;
+    next = allowedMode(next);
     if (!initialized) {
         // 即使新配置已关闭警用字幕，也要通知 Insert 之前仍驻留的旧回调。
         installProbe(module, next != Mode::Off);

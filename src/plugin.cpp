@@ -46,6 +46,7 @@ std::filesystem::path subtitlePath() {
     return std::filesystem::path(path.data()).parent_path() / L"radio-subtitles.tsv";
 }
 
+#ifndef RADIO_PUBLIC_BUILD
 void announceCue(const radio_subtitles::Cue& cue, const radio_subtitles::RadioSnapshot& radio) {
     char message[160]{};
     std::snprintf(message, sizeof(message),
@@ -74,6 +75,8 @@ void logRadioChange(const radio_subtitles::RadioSnapshot& current, const radio_s
         current.stationHash, current.trackHash, state);
     logLine(message);
 }
+
+#endif
 
 bool gameWindowCandidate(HWND window) {
     DWORD processId{};
@@ -159,6 +162,8 @@ void runSubtitles() {
         return result;
     }();
     using radio_subtitles::PoliceSpeaker;
+    static const auto airPreview = radio_subtitles::formatPoliceCaption(
+        PoliceSpeaker::Air, {"［空中警组正在跟踪目标］", {}});
     static const auto officerPreview = radio_subtitles::formatPoliceCaption(
         PoliceSpeaker::Officer, {"［报告失去嫌疑人踪迹］", {}});
     static const auto dispatchPreview = radio_subtitles::formatPoliceCaption(
@@ -167,6 +172,7 @@ void runSubtitles() {
     static const radio_subtitles::PoliceDisplay POLICE_PREVIEW{{
         {officerPreview.text.c_str(), 0.85f, officerPreview.variables, PoliceSpeaker::Officer},
         {dispatchPreview.text.c_str(), 1.0f, dispatchPreview.variables, PoliceSpeaker::Dispatch},
+        {airPreview.text.c_str(), 1.0f, airPreview.variables, PoliceSpeaker::Air},
     }};
     static const radio_subtitles::SubtitlePanel emptyPanel;
     radio_subtitles::PoliceSubtitles police;
@@ -188,7 +194,7 @@ void runSubtitles() {
         const HWND gameWindow = findGameWindow(now);
         local::updateSettings(gameWindow == GetForegroundWindow() ? gameWindow : nullptr, now);
         const char* reason = radio_subtitles::subtitleBlockReason(gameBase);
-        local::observeLogoScene(now, reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW,
+        local::observeWheelScene(now, reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW,
                                 reason == nullptr);
         if (now >= nextLocal) {
             nextLocal = now + READ_INTERVAL_MS;
@@ -214,7 +220,9 @@ void runSubtitles() {
             const auto wheel = local::updateWheel(gameBase, available, options, local::currentPlayback(), paused);
             tuned = wheel.tuned;
             local::updateLocalRadio(now, wheel, paused);
+#ifndef RADIO_PUBLIC_BUILD
             local::pollRadioProbe(gameBase, now, tuned, paused);
+#endif
         }
         const std::string_view block = reason ? reason : "";
         if (block != previousBlock) {
@@ -262,7 +270,9 @@ void runSubtitles() {
             if (radio.hasSubtitleTrack && !tuned) {
                 radio.seconds = radio_subtitles::readTrackSeconds(radio);
             }
+#ifndef RADIO_PUBLIC_BUILD
             if (!tuned) logRadioChange(radio, previousRadio);
+#endif
 
             auto localPlayback = tuned ? local::currentPlayback() : local::Playback{};
             const auto* playingTrack = radio.seconds && track != subtitleCatalog.end() ? &track->second : nullptr;
@@ -319,9 +329,11 @@ void runSubtitles() {
                     panel.previousHighlighted = displayedCues.highlighted;
                 }
                 panel.currentHighlighted = cues.highlighted;
+#ifndef RADIO_PUBLIC_BUILD
                 if (!tuned && cues.highlighted && (!displayedCues.highlighted || cues.current != displayedCues.current)) {
                     announceCue(*cues.current, radio);
                 }
+#endif
                 displayedCues = cues;
             }
             previousRadio = radio;
@@ -343,6 +355,10 @@ void runSubtitles() {
 }
 
 }
+
+#ifdef RADIO_PUBLIC_BUILD
+extern "C" __declspec(dllexport) BOOL WINAPI radioSubtitlesCaptureDisabledV1() { return TRUE; }
+#endif
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {

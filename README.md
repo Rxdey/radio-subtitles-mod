@@ -10,11 +10,11 @@
 | --- | --- | --- |
 | 自电台 | 新增可命名的轮盘电台，支持本地音乐、同名 LRC、滚动歌名和自定义图标，可与隐藏电台 Thrillbilly 共存 | 音乐目录需要手动扫描。游戏原生混音仍在测试 |
 | 原版电台字幕 | 歌词上下滚动，显示上一句、当前句和下一句。播客、点播、广告、新闻和主持人对白只显示当前句 | 依赖音轨映射和字幕库，部分片段缺字幕。双语内容以数据源为准 |
-| 警用无线电（实验，可单独关闭） | 蓝色调度、橙色警员，最多保留最近三条，逐条淡出 | 已集成到主插件。调度可能有字幕却听不到声音，警员回复仅为已识别事件的摘要 |
+| 警用无线电（实验，可单独关闭） | 蓝色调度、橙色警员、绿色空警，最多保留最近三条，逐条淡出 | 已集成到主插件。调度可能有字幕却听不到声音，警员回复仅为已识别事件的摘要 |
 
 ## 安装与升级
 
-1. 退出游戏，从 [GitHub Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v0.1.1-larp.zip`。选择发行附件，源码压缩包不含插件。
+1. 退出游戏，从 [GitHub Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v0.2.0-larp.zip`。选择发行附件，源码压缩包不含插件。
 2. 解压到 **Larp 启动器根目录**，让包里的 `bin`、`mods` 和已有的同名文件夹合并。解压后应能看到 `bin/xinput1_4.dll`、`mods/ViceHook.dll` 和 `mods/radio-subtitles.asi`。
 3. 正常启动游戏，原版电台和警用字幕默认开启。按 **Ctrl+Alt+7** 设置自电台，或在「字幕显示」中单独关闭「警用无线电（实验）」。
 
@@ -72,6 +72,8 @@ All The Things She Said - Seraphine _ Jasmine Clarke _ Absofacto_H.lrc
 
 **开启原生混音后必须完整重启游戏。** 先切到其他普通电台（首次创建时避开 VCRR），按 Ctrl+Alt+7 将「音频输出」改为「游戏原生（需重启）」。保存后退出游戏并重新启动，再从轮盘选择自电台。无需重新扫描歌曲。
 
+进入游戏后按 Insert 重载同一版本，插件会重新连接轮盘和原生混音器。重载时可能重新选歌。更新插件版本仍需完整重启游戏。
+
 原生混音仍在实验中。自电台沿用 VCRR 的播放结构，使用独立音源接入游戏混音。下车后，若车辆仍使用同一独占音源，音乐会继续播放，歌词收起。音源共享、编号失效或切台时停止写入。若没有声音或听到模板歌曲，先切到其他台，再改回独立播放。更换音频输出、关闭自电台或隐藏 Thrillbilly 前，请先离开对应电台。
 
 ### 自定义图标
@@ -96,7 +98,8 @@ All The Things She Said - Seraphine _ Jasmine Clarke _ Absofacto_H.lrc
 
 - **调度**跟随游戏分配的语音任务，最终混音可能听不到。默认在非通缉时仅显示最近一条，字号和背景同步缩小，文字与背景的不透明度分别约为 38% 和 15%。在「字幕显示 → 非通缉调度」可选弱化（`dim`）、隐藏（`hide`）或正常（`normal`）。通缉时恢复正常样式，解除后保留 2.5 秒过渡。
 - **警员**在通缉期间按录音指纹匹配。方括号内是事件摘要，目前无法完整还原警号、逐字对白和所有回复。
-- **翻译**优先匹配简中地名、案情词库和句型。无法识别的片段保留原文。预览只显示正常样式，测试弱化需要在非通缉状态下收到实际调度。
+- **空警**仅在录音名称明确标注空中警组时显示为绿色。调度提到直升机、水警或船只时不会据此改变发言人标签。
+- **翻译**优先匹配简中地名、案情词库和句型，再按游戏调度语法匹配动态变量。部分地名为自行翻译，部分播报为简译。无法识别的片段保留原文。预览只显示正常样式，测试弱化需要在非通缉状态下收到实际调度。
 
 ## 设置和快捷键
 
@@ -150,7 +153,7 @@ NextTrack=Ctrl+Alt+Right
 | Music | `Folder` 音乐目录，`Recursive` 包含子目录，`Shuffle` 随机播放，`RadioClock` 切台后继续计时，`Volume` 音量 0–100。更换目录或递归范围后需重新扫描 |
 | Metadata | `UseFilename`、`ReplaceUnderscore` 和 `QualitySuffix` 见上文的 QQ 音乐文件名解析说明 |
 | Subtitles | `Enabled` 是全部字幕的总开关。`Radio`、`Podcast`、`Music`、`SelfRadio`、`Police` 分别控制普通电台对白、播客、音乐、自电台歌词、警用无线电。`AmbientDispatch` 只控制非通缉调度 |
-| Diagnostics | `PoliceCapture` 控制开发诊断，默认关闭。正常显示警用字幕无需开启 |
+| Diagnostics | `PoliceCapture` 仅开发构建可用，发行版始终关闭采样。正常显示警用字幕无需开启 |
 | Hotkeys | 打开设置、上一首、下一首。**只能编辑配置文件改键** |
 
 面板的「组合快捷键」只展示按键。修改配置后用原快捷键打开菜单，选择「组合快捷键 → 重新载入全部配置」，也可重启游戏。恢复默认设置会保留音乐目录和快捷键。保留三个按键条目，每项至少用一个修饰键（Ctrl、Alt、Shift）。主键可以用字母、数字、F1 至 F24、Left、Right、Up、Down、PageUp、PageDown、Home、End 或 NumPad0 至 NumPad9。禁止重复组合、Insert、Esc、Alt+F4、Ctrl+Shift+F2、Ctrl+Shift+F4。重新载入失败时保持原配置。
@@ -183,11 +186,13 @@ sixng.exe audio audio --game $game --work $work --limit 1
 
 脚本只读访问游戏音频包。相同游戏版本可复用 `build/police-radio-diagnostics/` 内的指纹缓存，后续执行 `.\build.ps1 -Check -ViceHookRoot 'D:\Games\Larp'` 即可。修改音频来源或指纹生成规则后需重新传入 `-Game` 和 `-AudioIndex`。
 
-`-Check` 运行测试。`-ViceHookRoot` 从已有的 Larp 安装中读取兼容的 `bin/xinput1_4.dll` 和 `mods/ViceHook.dll`，生成 `build/radio-subtitles-v0.1.1-larp.zip`。省略此参数只构建主插件及资源。脚本不会写入游戏目录。
+`-Check` 运行测试。`-ViceHookRoot` 从已有的 Larp 安装中读取兼容的 `bin/xinput1_4.dll` 和 `mods/ViceHook.dll`，生成 `build/radio-subtitles-v0.2.0-larp.zip`。省略此参数只构建主插件及资源。脚本不会写入游戏目录。
 
 ### 开发诊断
 
-默认不录制警用诊断样本。临时排查时，在 `[Diagnostics]` 下设置 `PoliceCapture=true` 并重载配置，保持字幕总开关和警用字幕开启。通缉自动采样包含前约 10 秒和结束后约 12 秒的指纹，也可以按 Ctrl+Shift+F4 手动采样 120 秒。详细日志写入 `mods/ViceHook.log`，可能占用较多空间，排查后请关闭。
+**GitHub 发行包禁用警用采样和原生音源诊断。** 旧配置中的诊断开关不会生效，警用字幕仍可正常使用。
+
+开发者可省略 `-ViceHookRoot` 单独构建开发版。开发版默认不录制警用诊断样本。临时排查时，在 `[Diagnostics]` 下设置 `PoliceCapture=true` 并重载配置，保持字幕总开关和警用字幕开启。通缉自动采样包含前约 10 秒和结束后约 12 秒的指纹，也可以按 Ctrl+Shift+F4 手动采样 120 秒。详细日志写入 `mods/ViceHook.log`，可能占用较多空间，排查后请关闭。
 
 诊断期间未识别的调度文本按原文去重写入 `mods/dispatch-missing.tsv`，最多一万条。编辑此文件不会改变游戏译文。完成 `-Check` 构建后，可用 `.\build\check-police.exe 'D:\Games\Larp\mods\ViceHook.log'` 回放日志检查翻译。原生混音排查可在面板中手动开启「原生音源诊断」。
 

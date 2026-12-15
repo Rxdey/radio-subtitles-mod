@@ -31,6 +31,11 @@ void checkPoliceLayout() {
     const auto officer = captured.back();
     expect(normal.backgroundHeight > 0 && normal.size == officer.size &&
         officer.backgroundHeight == normal.backgroundHeight, "Fading does not resize active captions");
+    police[2] = {"空警 | ［空中警组已到场］", 1.f, {}, PoliceSpeaker::Air};
+    drawSubtitle(GetDesktopWindow(), {}, police, 1050);
+    expect(captured.size() == 3 && (captured[0].color >> 8) == 0x8CCEFF &&
+        (captured[1].color >> 8) == 0xFFB469 && (captured[2].color >> 8) == 0x77EDA1 &&
+        captured[2].backgroundHeight == normal.backgroundHeight, "Dispatch, ground and air colors");
     police[0].opacity = .38f;
     police[0].subdued = true;
     drawSubtitle(GetDesktopWindow(), {}, police, 1100);

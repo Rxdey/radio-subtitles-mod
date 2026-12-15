@@ -48,6 +48,8 @@ constexpr std::uint32_t HEADING_COLOR = 0xAAAAAEFF;
 constexpr std::uint32_t TEXT_COLOR = 0xF2F4F600;
 constexpr std::uint32_t LYRIC_COLOR = 0x95E8CD00;
 constexpr std::uint32_t POLICE_BACKGROUND = 0x12385D00;
+constexpr std::uint32_t POLICE_AIR_COLOR = 0x77EDA100;
+constexpr std::uint32_t POLICE_AIR_VARIABLE_COLOR = 0xBFFFD500;
 constexpr std::uint32_t POLICE_OFFICER_COLOR = 0xFFB46900;
 constexpr std::uint32_t POLICE_DISPATCH_COLOR = 0x8CCEFF00;
 constexpr std::uint32_t POLICE_OFFICER_VARIABLE_COLOR = 0xFFE0AE00;
@@ -215,7 +217,8 @@ void drawPolice(std::vector<SubtitleDraw>& draws, const PoliceDisplay& police, f
         const float center = POLICE_CENTER_Y + static_cast<float>(index) * POLICE_ROW_STEP;
         const float right = POLICE_RIGHT_X + POLICE_PAD_X * aspect;
         const bool officer = line.speaker == PoliceSpeaker::Officer;
-        const auto color = officer ? POLICE_OFFICER_COLOR : POLICE_DISPATCH_COLOR;
+        const bool air = line.speaker == PoliceSpeaker::Air;
+        const auto color = air ? POLICE_AIR_COLOR : officer ? POLICE_OFFICER_COLOR : POLICE_DISPATCH_COLOR;
         SubtitleDraw row{line.text, right, center - rectHeight * .5f, size, color | alpha};
         row.backgroundLeft = right - width * size - 2 * pad;
         row.backgroundHeight = rectHeight;
@@ -223,7 +226,8 @@ void drawPolice(std::vector<SubtitleDraw>& draws, const PoliceDisplay& police, f
             static_cast<std::uint32_t>(line.opacity * (line.subdued ? 104.f : 164.f));
         if (line.variables.front().length) {
             row.variables = line.variables;
-            row.variableColor = (officer ? POLICE_OFFICER_VARIABLE_COLOR : POLICE_DISPATCH_VARIABLE_COLOR) | alpha;
+            row.variableColor = (air ? POLICE_AIR_VARIABLE_COLOR :
+                officer ? POLICE_OFFICER_VARIABLE_COLOR : POLICE_DISPATCH_VARIABLE_COLOR) | alpha;
         }
         draws.push_back(std::move(row));
     }

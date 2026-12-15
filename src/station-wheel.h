@@ -30,6 +30,6 @@ WheelResult syncClub(std::uintptr_t manager, bool enable);
 
 WheelResult syncWheel(std::uintptr_t manager, bool enabled, NativeTarget* route = nullptr);
 bool prepareWheelLabels(std::uintptr_t game);
-void setWheelLabels(const wchar_t* name, const char* title, const char* artist, bool active);
+bool refreshWheelSong(std::uintptr_t manager);
 
 }

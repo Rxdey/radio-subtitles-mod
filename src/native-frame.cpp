@@ -48,7 +48,7 @@ bool inWavePool(std::uintptr_t game, std::uintptr_t wave) noexcept {
 }
 
 FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
-                       std::uintptr_t wave, MixerStream* stream, ULONGLONG now) noexcept {
+                       std::uintptr_t wave, AudioFeed stream, ULONGLONG now) noexcept {
     if (field<WORD>(wave + 0x34) != t.sound) return FrameResult::Other;
     if (!inWavePool(game, wave) || !ownsSound(game, t, now)) return FrameResult::Rejected;
     const auto clock = field<std::uintptr_t>(game + 0xA924088);
@@ -67,7 +67,7 @@ FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
     auto* pcm = reinterpret_cast<float*>(buffer);
     MixerBlock block{};
     const auto tick = field<unsigned>(clock + 0x1548);
-    const bool ready = stream && stream->pull(tick, block);
+    const bool ready = stream.pull(tick, block);
     if (channels == 1) {
         for (unsigned i = 0; i < MIX_FRAMES; ++i)
             block.left[i] = (block.left[i] + block.right[i]) * .5f;
@@ -81,7 +81,7 @@ FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
 }
 
 FrameResult mixNativeFrame(std::uintptr_t game, const NativeTarget& target,
-                           std::uintptr_t wave, MixerStream* stream, ULONGLONG now) noexcept {
+                           std::uintptr_t wave, AudioFeed stream, ULONGLONG now) noexcept {
     // 读档时游戏可能已经释放旧对象。音频线程不能分配内存或输出日志。
     __try {
         return writeFrame(game, target, wave, stream, now);

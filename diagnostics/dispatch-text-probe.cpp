@@ -60,6 +60,7 @@ struct PendingLine {
     const void* output;
     GrammarSelection selection;
     bool hasSelection;
+    ULONGLONG builtAt;
 };
 
 using BuildLine = bool (WINAPI*)(void*, void*, void*, const void*);
@@ -126,10 +127,10 @@ bool WINAPI observeBuildLine(void* grammar, void* output, void* fragments, const
     const auto capture = captureState->load(std::memory_order_relaxed);
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const bool result = original(grammar, output, fragments, context);
-    if (police_runtime::diagnostics() && capture && caller == imageBase + BUILD_RETURN_RVA) {
-        pending = {capture, output, {}, false};
+    if (caller == imageBase + BUILD_RETURN_RVA && police_runtime::diagnostics()) {
+        pending = {capture, output, {}, false, GetTickCount64()};
         pending.hasSelection = readMemory(context, &pending.selection, sizeof(pending.selection));
-        logSelection(result ? "assembled" : "unresolved", pending, result ? output : nullptr);
+        if (capture) logSelection(result ? "assembled" : "unresolved", pending, result ? output : nullptr);
         if (!result) {
             pending = {};
         }
@@ -145,16 +146,24 @@ void WINAPI observeFormatLine(void* output) {
     if (!police_runtime::enabled() || caller != imageBase + FORMAT_RETURN_RVA) {
         return;
     }
-    if (capture && police_runtime::diagnostics()) {
-        const auto line = pending.capture == capture && pending.output == output ?
-            pending : PendingLine{capture, output, {}, false};
-        logSelection("formatted", line, output);
-        pending = {};
+    // 只有同线程、同一输出对象的相邻构造和格式化才携带语法选择。
+    const auto line = pending;
+    pending = {};
+    DispatchSelection selection{};
+    if (police_runtime::diagnostics()) {
+        const bool paired = line.output == output && GetTickCount64() - line.builtAt <= 1000;
+        if (paired && line.hasSelection) {
+            selection = {line.selection.rule, line.selection.variant, true};
+        }
+        if (capture) {
+            logSelection("formatted", paired && line.capture == capture ? line :
+                PendingLine{capture, output, {}, false, 0}, output);
+        }
     }
 
     char text[TEXT_BYTES]{};
     if (readLine(output, text)) {
-        rememberDispatchText(text);
+        rememberDispatchText(text, selection);
     }
 }
 

@@ -229,6 +229,16 @@ bool restoreClub(unsigned index, unsigned total, unsigned visible) {
 
 }
 
+bool refreshWheelSong(std::uintptr_t manager) {
+    // 仅使当前自电台的轮盘缓存失效，不改选台、图标或混音状态。
+    if (!manager || !writable(manager, CURRENT + sizeof(std::uintptr_t))) return false;
+    const auto current = read<std::uintptr_t>(manager + CURRENT);
+    if (current != reinterpret_cast<std::uintptr_t>(station.data.data()) &&
+        current != reinterpret_cast<std::uintptr_t>(nativeStation.data.data())) return false;
+    set(manager + DIRTY, BYTE{1});
+    return true;
+}
+
 bool useLogoSlot(std::uintptr_t manager, LogoRow action) {
     bool enable = action != LogoRow::Restore;
     // 纹理只能借用未在轮盘显示的藏金窟图标槽。绝不改写原台 UI 行和音频资源。

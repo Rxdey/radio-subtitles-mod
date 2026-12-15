@@ -137,7 +137,9 @@ public:
                 if (retryAt_) logError("Output restored at " + std::to_string(order_.offsetMs) + " ms");
                 retryAt_ = 0;
                 retryMs_ = 250;
+#ifndef RADIO_PUBLIC_BUILD
                 logError("Playing at " + std::to_string(order_.offsetMs) + " ms", song.file);
+#endif
             }
             const int position = native_ ? mixer_->update(options.volume) : stream_->update(options.volume);
             if (position < 0) {

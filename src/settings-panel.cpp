@@ -80,7 +80,9 @@ std::vector<Entry> entries(const Snapshot& s) {
         add(L"歌曲信息", Action::Song);
         add(L"字幕显示", Action::Subtitles);
         add(L"组合快捷键", Action::Keys);
+#ifndef RADIO_PUBLIC_BUILD
         add(L"原生音源诊断", Action::Probe, probeActive() ? L"停止记录" : L"开始记录");
+#endif
         add(L"音频输出", Action::Output, v.nativeAudio ? L"游戏原生（需重启）" : L"独立播放");
         flag(L"显示嗨土泥地俱乐部电台", &Settings::unlockClub);
         add(L"恢复默认设置", Action::Defaults, menu.reset ? L"再次确认" : L"›", s.scanning);
@@ -131,7 +133,11 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
         v.nativeAudio = !v.nativeAudio;
         message(v.nativeAudio ? L"原生混音已保存，请完整重启游戏" : L"独立播放，请切到其他台再切回");
         break;
-    case Action::Probe: toggleProbe(); return;
+    case Action::Probe:
+#ifndef RADIO_PUBLIC_BUILD
+        toggleProbe();
+#endif
+        return;
     case Action::Name: menu.naming = true; menu.name = v.name; return;
     case Action::Reload: {
         try {

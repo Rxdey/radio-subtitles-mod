@@ -1,0 +1,120 @@
+// node diagnostics/review-police-trace.mjs ViceHook.log [dispatch.json] [report.json]
+// 事件序号只在各自通道内有效。不同通道只列候选，禁止按最近时间确定角色。
+import { createReadStream, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import assert from "node:assert/strict";
+
+function readRules(path) {
+    const rules = new Map();
+    if (!path) return rules;
+    const { grammars } = JSON.parse(readFileSync(path, "utf8"));
+    for (const grammar of grammars) {
+        for (const rule of grammar.rules) {
+            if (rule.is_lookup_table) continue;
+            const key = parseInt(rule.key_hash, 16);
+            if (!rules.has(key)) rules.set(key, []);
+            rules.get(key).push({ grammar: grammar.entry_id, name: rule.name });
+        }
+    }
+    return rules;
+}
+
+async function review(lines, rules) {
+    const playback = [], audio = [], built = [], tasks = [];
+    const results = new Map();
+    let session = 0;
+    const pendingText = [];
+    for await (const line of lines) {
+        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task)\] (.*)/);
+        if (!record) continue;
+        const [, channel, body] = record;
+        if (body.startsWith("Voice task observers:")) {
+            ++session;
+            pendingText.length = 0;
+        }
+        if (channel === "DispatchPlayback" && body.startsWith("Started: ")) {
+            pendingText.push(body.slice(9));
+            continue;
+        }
+        const fields = Object.fromEntries(Array.from(body.matchAll(/(\w+)=(\S+)/g), m => [m[1], m[2]]));
+        if (!fields.tick) continue;
+        const row = { ...fields, session, tick: Number(fields.tick) };
+        if (channel === "Line") built.push(row);
+        if (channel === "Task") tasks.push(row);
+        if (channel === "DispatchPlayback" && body.startsWith("seq=")) {
+            // 旧版正文和序号为相邻两行。发生交错时整批留空，避免把台词分给错误事件。
+            if (pendingText.length === 1) row.text = pendingText[0];
+            if (pendingText.length > 1) pendingText.fill(null);
+            pendingText.pop();
+            if (row.selection === "observed") row.rules = rules.get(Number(row.rule)) ?? [];
+            playback.push(row);
+        }
+        if (channel === "RadioProbe" && body.startsWith("decoder match:")) {
+            row.clip = body.split(" ")[2];
+            audio.push(row);
+        }
+        if (channel === "Subtitle" && row.seq) {
+            const key = [session, row.source, row.seq, row.start].join("/");
+            if (!results.has(key)) results.set(key, []);
+            results.get(key).push(row.result);
+        }
+    }
+    for (const [source, rows] of [["dispatch", playback], ["officer", audio]]) {
+        for (const row of rows) row.results = results.get([row.session, source, row.seq, row.tick].join("/")) ?? [];
+    }
+    const lineKey = row => [row.session, row.line, row.textHash].join("/");
+    const taskKey = row => [lineKey(row), row.task, row.bound ?? row.tick].join("/");
+    const bound = new Set(tasks.filter(row => row.result === "bound").map(lineKey));
+    const started = new Set(playback.map(taskKey));
+    for (const clip of audio) {
+        clip.candidates = [];
+        for (const play of playback) {
+            const deltaMs = clip.tick - play.tick;
+            if (play.session !== clip.session || Math.abs(deltaMs) > 2000) continue;
+            const sharedTokens = ["task", "controller", "command"].filter(key =>
+                clip.packetContext && !/^0+$/.test(clip.packetContext) && clip.packetContext === play[key]);
+            clip.candidates.push({ dispatchSeq: play.seq, deltaMs, sharedTokens });
+        }
+    }
+    const summary = {
+        formatted: built.length, withoutBinding: built.filter(row => !bound.has(lineKey(row))).length,
+        bindingFailed: tasks.filter(row => row.result !== "bound").length,
+        boundWithoutStart: tasks.filter(row => row.result === "bound" && !started.has(taskKey(row))).length,
+        playback: playback.length, withText: playback.filter(row => row.text).length, ruleResolved: playback.filter(row => row.rules?.length).length,
+        ambiguous: playback.filter(row => row.selection === "ambiguous").length,
+        audio: audio.length, audioWithResult: audio.filter(row => row.results.length).length,
+        nearby: audio.filter(row => row.candidates.length).length,
+        tokenOverlap: audio.filter(row => row.candidates.some(c => c.sharedTokens.length)).length
+    };
+    return { summary, built, tasks, playback, audio };
+}
+
+async function check() {
+    const sample = [
+        "[PoliceLine] tick=90 line=2 textHash=x",
+        "[PoliceTask] tick=99 line=2 textHash=x task=A result=bound",
+        "[PoliceDispatchPlayback] Started: Test message",
+        "[PoliceDispatchPlayback] seq=1 tick=100 line=2 textHash=x bound=99 task=A selection=observed rule=0x11",
+        "[PoliceDispatchPlayback] seq=2 tick=200 task=B selection=ambiguous rule=0x11",
+        "[PoliceRadioProbe] decoder match: sample seq=1 tick=110 packetContext=A",
+        "[PoliceSubtitle] source=officer seq=1 start=110 tick=120 result=outside-pursuit",
+        "[PoliceSubtitle] source=dispatch seq=1 start=100 tick=150 result=caption-active",
+        "[PoliceRadioProbe] decoder match: sample seq=2 tick=3000 packetContext=A",
+        "[PoliceDispatchPlayback] Voice task observers: ready / ready.",
+        "[PoliceRadioProbe] decoder match: sample seq=1 tick=110 packetContext=A"
+    ];
+    const report = await review(sample, new Map([[17, ["sample"]]]));
+    assert.deepEqual(report.summary, { formatted: 1, withoutBinding: 0, bindingFailed: 0, boundWithoutStart: 0,
+        playback: 2, withText: 1, ruleResolved: 1, ambiguous: 1, audio: 3, audioWithResult: 1, nearby: 1, tokenOverlap: 1 });
+    assert.deepEqual(report.audio[0].candidates.map(c => c.sharedTokens), [["task"], []]);
+    assert.deepEqual(report.playback[0].results, ["caption-active"]);
+}
+
+const [log, grammar, output] = process.argv.slice(2);
+await check();
+if (log) {
+    const lines = createInterface({ input: createReadStream(log, "utf8"), crlfDelay: Infinity });
+    const report = await review(lines, readRules(grammar));
+    if (output) writeFileSync(output, JSON.stringify(report, null, 2), { flag: "wx" });
+    console.log(report.summary);
+}

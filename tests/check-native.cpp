@@ -1,4 +1,5 @@
 #include "native-frame.h"
+#include "wheel-song-keys.h"
 #include "radio-logo.h"
 #include "logo-compat.h"
 #include "logo-binding.h"
@@ -187,6 +188,9 @@ void checkRoute() {
         "visible Vault must block custom logo");
     put(f.other + 0x808, 1u);
     put(f.manager + 0xf60, f.club);
+    put(f.manager + 0x978, BYTE{0});
+    check(!refreshWheelSong(f.manager) && !*reinterpret_cast<BYTE*>(f.manager + 0x978),
+        "Song refresh must not touch other stations");
     check(f.sync() == WheelResult::Available && !f.target.station, "club should keep its audio");
     check(syncClub(f.manager, false) == WheelResult::SwitchAway, "hide active club");
     put(f.manager + 0xf60, clone);
@@ -196,6 +200,15 @@ void checkRoute() {
     check(f.sync() == WheelResult::Shared && !f.target.station, "unrelated station owns sound");
     put(clone + 8, WORD(165));
     check(f.sync() == WheelResult::Playing && f.target.station == clone, "new sound allocation");
+    const WheelSongKeys first{}, next{true};
+    check(first.title() != next.title() && first.artist() != next.artist() &&
+        WheelSongKeys::field(first.title()) == 1 && WheelSongKeys::field(next.title()) == 1 &&
+        WheelSongKeys::field(first.artist()) == 2 && WheelSongKeys::field(next.artist()) == 2 &&
+        WheelSongKeys::field(STATION_ID) == 0, "Song and artist cache keys");
+    put(f.manager + 0x978, BYTE{0});
+    check(refreshWheelSong(f.manager) && *reinterpret_cast<BYTE*>(f.manager + 0x978) == 1 &&
+        *reinterpret_cast<std::uintptr_t*>(f.manager + 0xf60) == clone &&
+        f.sync() == WheelResult::Playing, "Refresh current song without retuning");
     Song song;
     song.file = makeWave(48000, 2);
     MixerStream stream(song, 0);

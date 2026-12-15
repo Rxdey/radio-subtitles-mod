@@ -14,6 +14,7 @@ namespace radio_subtitles {
 enum class PoliceSpeaker {
     Officer,
     Dispatch,
+    Air,
 };
 
 struct PoliceDisplayLine {

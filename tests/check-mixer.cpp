@@ -1,6 +1,6 @@
 #include "wave-fixture.h"
 #include "local-audio.h"
-#include "mixer-stream.h"
+#include "radio-bridge.h"
 #include <iostream>
 #include <fstream>
 #include <cmath>
@@ -15,6 +15,31 @@ void (*__imp_logLine)(const char*) = +[](const char* line) { std::cerr << line <
 namespace {
 void check(bool ok, const char* why) {
     if (!ok) throw std::runtime_error(why);
+}
+
+void checkReload() {
+    Song song;
+    song.file = makeWave(48000, 2);
+    MixerStream first(song, 0), second(song, 0);
+    first.update(80);
+    second.update(80);
+    FeedOwner owner;
+    MixerBlock block{};
+    owner.change(0, &first, AudioFeed::pullLocal);
+    check(owner.source.pull(1, block), "Initial audio missing");
+    const auto session = owner.takeOver();
+    check(!owner.source.pull(2, block), "Reload retained old source");
+    owner.change(session, &second, AudioFeed::pullLocal);
+    owner.change(0, &first, nullptr);
+    owner.change(0, &first, AudioFeed::pullLocal);
+    check(owner.source.pull(3, block) && std::abs(block.left[20]) > .1f &&
+          first.update(80) == 5 && second.update(80) == 5, "Stale worker replaced new stream");
+    const auto next = owner.takeOver();
+    owner.change(next, &first, AudioFeed::pullLocal);
+    owner.change(session, &second, nullptr);
+    check(owner.source.pull(4, block) && first.update(80) == 10, "Second reload failed");
+    owner.change(next, &first, nullptr);
+    check(!owner.source.pull(5, block), "Unbound source still active");
 }
 
 void checkStream(unsigned rate, unsigned channels) {
@@ -48,6 +73,7 @@ void checkStream(unsigned rate, unsigned channels) {
 int main() {
     try {
         MediaRuntime runtime;
+        checkReload();
         for (unsigned input : {32000u, 44100u, 48000u, 96000u}) {
             checkStream(input, 1);
             checkStream(input, 2);

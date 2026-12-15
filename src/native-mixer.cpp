@@ -12,7 +12,7 @@ using Generate = BYTE (WINAPI*)(void*);
 Generate original{};
 SRWLOCK gate = SRWLOCK_INIT;
 NativeTarget route{};
-MixerStream* source{};
+FeedOwner owner{};
 std::uintptr_t gameBase{};
 std::atomic<ULONGLONG> expires{}, lastFrame{};
 std::atomic<unsigned> calls{}, written{}, silent{}, rejected{};
@@ -27,7 +27,7 @@ BYTE WINAPI generate(void* wave) {
         return result;
     if (route.station) {
         ++calls;
-        switch (mixNativeFrame(gameBase, route, reinterpret_cast<std::uintptr_t>(wave), source, now)) {
+        switch (mixNativeFrame(gameBase, route, reinterpret_cast<std::uintptr_t>(wave), owner.source, now)) {
         case FrameResult::Written: lastFrame = now; ++written; break;
         case FrameResult::Silence: lastFrame = now; ++silent; break;
         case FrameResult::Rejected: ++rejected; break;
@@ -82,12 +82,14 @@ void report(const NativeTarget& target, ULONGLONG now) {
             : L"等待有效声道，可切回独立播放";
         if (now < next) return;
     }
+#ifndef RADIO_PUBLIC_BUILD
     char line[224]{};
     std::snprintf(line, sizeof(line),
         "Native %s sound=%04X voice=%08X calls=%u written=%u silence=%u rejected=%u",
         target.exterior ? "exterior" : target.station ? "active" : "stopped", unsigned(target.sound), target.voice,
         calls.load(), hits, silent.load(), rejected.load());
     logError(line);
+#endif
     if (target.station) {
         next = now + 5000;
     } else {
@@ -106,15 +108,19 @@ bool prepareNativeMixer(std::uintptr_t game) {
 
 const wchar_t* nativeAudioStatus() { return statusText; }
 
-void bindNativeStream(MixerStream* stream) {
+void setResidentStatus(const wchar_t* status) { statusText = status; }
+
+ULONGLONG takeNativeFeed() {
     AcquireSRWLockExclusive(&gate);
-    source = stream;
+    const auto generation = owner.takeOver();
     ReleaseSRWLockExclusive(&gate);
+    return generation;
 }
 
-void unbindNativeStream(MixerStream* stream) {
+void WINAPI changeNativeFeed(ULONGLONG client, void* token, PullAudio fn) {
+    // 解绑返回后混音线程不再执行该工作线程的回调，之后才能销毁解码器并卸载模块。
     AcquireSRWLockExclusive(&gate);
-    if (source == stream) source = nullptr;
+    owner.change(client, token, fn);
     ReleaseSRWLockExclusive(&gate);
 }
 

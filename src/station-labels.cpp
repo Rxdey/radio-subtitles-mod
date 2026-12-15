@@ -1,5 +1,6 @@
 #include "native-mixer.h"
 #include "radio-logo.h"
+#include "wheel-song-keys.h"
 #include "vicehook-api.h"
 
 #include <MinHook.h>
@@ -14,8 +15,7 @@ constexpr std::uintptr_t RADIO_MANAGER = 0x0AB5CDF8;
 constexpr std::uintptr_t LOOKUP = 0x4FFE10;
 constexpr std::uintptr_t TITLE = 0x4C0BBD0;
 constexpr std::uintptr_t ARTIST = 0x4C0BD00;
-constexpr std::uint32_t TITLE_ID = 0x70C50EA3;
-constexpr std::uint32_t ARTIST_ID = 0x397BD488;
+std::atomic<WheelSongKeys> songKeys{WheelSongKeys{}};
 
 struct GameText {
     std::uintptr_t type;
@@ -51,8 +51,8 @@ void observeText(const GameText* result) {
 }
 
 GameText* WINAPI resolve(unsigned dictionary, unsigned key) {
-    if (key == STATION_ID || key == TITLE_ID || key == ARTIST_ID) {
-        const auto index = key == STATION_ID ? 0 : key == TITLE_ID ? 1 : 2;
+    const auto index = WheelSongKeys::field(key);
+    if (key == STATION_ID || index) {
         if (auto* label = labels[index].load()) return label;
     }
     auto* result = originalResolve(dictionary, key);
@@ -70,24 +70,24 @@ bool showSong(const void* handle) {
 
 unsigned WINAPI title(const void* handle) {
     if (!showSong(handle)) return originalTitle(handle);
-    return labels[1].load() ? TITLE_ID : 0;
+    return labels[1].load() ? songKeys.load().title() : 0;
 }
 
 unsigned WINAPI artist(const void* handle) {
     if (!showSong(handle)) return originalArtist(handle);
-    return labels[2].load() ? ARTIST_ID : 0;
+    return labels[2].load() ? songKeys.load().artist() : 0;
 }
 
-void updateLabel(int index, const std::wstring& text) {
+bool updateLabel(int index, const std::wstring& text) {
     // 游戏可能在另一线程完成上一帧，发布后保留前几代缓冲。
     static std::array<std::array<Label, 16>, 3> slots{};
     static std::array<unsigned, 3> cursor{};
     static std::array<std::wstring, 3> previous{};
-    if (previous[index] == text || !textType.load()) return;
+    if (previous[index] == text || !textType.load()) return false;
     previous[index] = text;
     if (text.empty()) {
         labels[index] = nullptr;
-        return;
+        return true;
     }
     auto& slot = slots[index][cursor[index]++ % slots[index].size()];
     auto shortText = text.substr(0, 450);
@@ -101,6 +101,7 @@ void updateLabel(int index, const std::wstring& text) {
     }
     slot.text = {textType.load(), slot.data.data()};
     labels[index] = &slot.text;
+    return true;
 }
 
 template<std::size_t N>
@@ -139,12 +140,20 @@ bool prepareWheelLabels(std::uintptr_t game) {
     return true;
 }
 
-void setWheelLabels(const wchar_t* name, const char* song, const char* singer, bool active) {
+static bool setWheelLabels(const wchar_t* name, const char* song, const char* singer, bool active) {
     alive = GetTickCount64();
-    playing = active;
     updateLabel(0, name);
-    updateLabel(1, wide(song));
-    updateLabel(2, wide(singer));
+    // 切歌和重载期间有几帧拿不到歌曲，等元数据就绪再发布，避免空帧消耗一次键切换。
+    if (!active || (!*song && !*singer)) {
+        playing = false;
+        return false;
+    }
+    const bool titleChanged = updateLabel(1, wide(song));
+    const bool artistChanged = updateLabel(2, wide(singer));
+    const bool changed = titleChanged || artistChanged;
+    if (changed) songKeys.store(WheelSongKeys{!songKeys.load().alternate});
+    const bool wasPlaying = playing.exchange(true);
+    return changed || !wasPlaying;
 }
 
 WheelResult syncOutput(std::uintptr_t game, std::uintptr_t manager, bool enabled,
@@ -184,7 +193,9 @@ WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, c
         vehiclePlayback = {};
     }
     routeNativeAudio(game, status, target, paused);
-    if (ready) setWheelLabels(name, song, singer, enabled && status == WheelResult::Playing);
+    if (ready && setWheelLabels(name, song, singer, enabled && status == WheelResult::Playing)) {
+        if (!refreshWheelSong(manager)) logError("Wheel song refresh skipped: station changed or unavailable");
+    }
     return status;
 }
 
@@ -197,8 +208,49 @@ extern "C" __declspec(dllexport) int WINAPI selfRadioNativeWheelV1(std::uintptr_
 namespace {
 
 using WheelApi = decltype(&selfRadioNativeWheelV1);
+struct WheelOwner {
+    RadioBridge bridge;
+    WheelApi legacy{};
+};
 
-WheelApi findOwner() {
+void WINAPI observeScene(ULONGLONG now, BOOL loading, BOOL gameplay) {
+    observeLogoScene(now, loading != FALSE, gameplay != FALSE);
+}
+
+int WINAPI tickWheel(std::uintptr_t game, BOOL enabled, const wchar_t* name, const char* song,
+        const char* singer, BOOL native, BOOL paused, BOOL club, const wchar_t* logo,
+        BOOL* recent, const wchar_t** status) {
+    try {
+        const auto result = driveWheel(game, enabled != FALSE, name, song, singer,
+            native != FALSE, paused != FALSE, club != FALSE);
+        if (base == game && result != WheelResult::Waiting && result != WheelResult::Incompatible) {
+            std::uintptr_t manager{};
+            if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(game + RADIO_MANAGER),
+                                  &manager, sizeof(manager), nullptr)) {
+                updateRadioLogo(game, manager, logo);
+            }
+        }
+        *recent = recentNativeFrame(GetTickCount64());
+        *status = nativeAudioStatus();
+        return static_cast<int>(result);
+    } catch (const std::exception& error) {
+        logError(error.what());
+        return static_cast<int>(WheelResult::Disabled);
+    }
+}
+
+}
+
+// 只有持有轮盘的驻留模块能授予新的混音会话。保留 V1 供旧版独立播放使用。
+extern "C" __declspec(dllexport) BOOL WINAPI selfRadioAttachV2(RadioBridge* out, unsigned bytes, unsigned frames) {
+    if (!out || bytes != sizeof(RadioBridge) || frames != MIX_FRAMES || !base.load()) return FALSE;
+    *out = {takeNativeFeed(), changeNativeFeed, tickWheel, observeScene};
+    return TRUE;
+}
+
+namespace {
+
+WheelOwner findOwner() {
     HMODULE self{};
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         reinterpret_cast<LPCWSTR>(&base), &self);
@@ -206,13 +258,31 @@ WheelApi findOwner() {
     DWORD bytes = 0;
     if (EnumProcessModules(GetCurrentProcess(), modules.data(), sizeof(modules), &bytes)) {
         for (std::size_t i = 0; i < std::min<std::size_t>(modules.size(), bytes / sizeof(HMODULE)); ++i) {
-            if (modules[i] == self || !GetProcAddress(modules[i], "selfRadioWheelResidentV1")) continue;
+            if (modules[i] == self) continue;
             auto resident = reinterpret_cast<BOOL (WINAPI*)()>(GetProcAddress(modules[i], "selfRadioWheelResidentV1"));
+            if (!resident || !resident()) continue;
+            const auto attach = reinterpret_cast<decltype(&selfRadioAttachV2)>(
+                GetProcAddress(modules[i], "selfRadioAttachV2"));
+            RadioBridge bridge{};
+            if (attach && attach(&bridge, sizeof(bridge), MIX_FRAMES)) {
+                logError("Reattached to resident wheel and mixer, session=" + std::to_string(bridge.generation));
+                return {bridge, nullptr};
+            }
             auto tick = reinterpret_cast<WheelApi>(GetProcAddress(modules[i], "selfRadioNativeWheelV1"));
-            if (tick && resident && resident()) return tick;
+            if (tick) {
+                logError("Legacy wheel resident: restart game once to enable native audio after reload");
+                return {{}, tick};
+            }
         }
+    } else {
+        logError("Unable to enumerate resident wheel modules: " + std::to_string(GetLastError()));
     }
-    return selfRadioNativeWheelV1;
+    return {{0, changeNativeFeed, tickWheel, observeScene}, nullptr};
+}
+
+const WheelOwner& wheelOwner() {
+    static const auto owner = findOwner();
+    return owner;
 }
 
 }
@@ -221,31 +291,41 @@ extern "C" __declspec(dllexport) BOOL WINAPI selfRadioWheelResidentV1() {
     return base.load() != 0;
 }
 
+void observeWheelScene(ULONGLONG now, bool loading, bool gameplay) {
+    if (const auto scene = wheelOwner().bridge.scene) scene(now, loading, gameplay);
+}
+
+void bindNativeStream(MixerStream* stream) {
+    const auto& bridge = wheelOwner().bridge;
+    if (bridge.change) bridge.change(bridge.generation, stream, AudioFeed::pullLocal);
+}
+
+void unbindNativeStream(MixerStream* stream) {
+    const auto& bridge = wheelOwner().bridge;
+    if (bridge.change) bridge.change(bridge.generation, stream, nullptr);
+}
+
 WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& settings, const Playback& playback, bool paused) {
-    static const auto tick = findOwner();
+    const auto& owner = wheelOwner();
     const auto& track = playback.track;
     const auto* song = track ? track->title.c_str() : "";
     const auto* singer = track ? track->description.c_str() : "";
     WheelResult result{};
-    if (tick == selfRadioNativeWheelV1) {
-        result = driveWheel(game, enabled, settings.name.c_str(), song, singer, settings.nativeAudio, paused, settings.unlockClub);
-        if (base == game && result != WheelResult::Waiting && result != WheelResult::Incompatible) {
-            std::uintptr_t manager{};
-            if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(game + RADIO_MANAGER),
-                                  &manager, sizeof(manager), nullptr)) {
-                const auto path = enabled && !settings.logo.empty()
-                    ? (state.dir / CONFIG_FILE).parent_path() / settings.logo : fs::path{};
-                updateRadioLogo(game, manager, path);
-            }
-        }
-    } else {
-        // 旧模块的回调仍驻留时不能跨 DLL 传递解码器指针。
-        result = static_cast<WheelResult>(tick(game, enabled && !settings.nativeAudio,
+    BOOL recent = FALSE;
+    if (owner.legacy) {
+        result = static_cast<WheelResult>(owner.legacy(game, enabled && !settings.nativeAudio,
             settings.name.c_str(), song, singer));
         if (settings.nativeAudio) {
             result = WheelResult::Disabled;
             routeNativeAudio(game, result, {}, true);
         }
+    } else {
+        const auto path = enabled && !settings.logo.empty()
+            ? (state.dir / CONFIG_FILE).parent_path() / settings.logo : fs::path{};
+        const wchar_t* status = nullptr;
+        result = static_cast<WheelResult>(owner.bridge.tick(game, enabled, settings.name.c_str(), song, singer,
+            settings.nativeAudio, paused, settings.unlockClub, path.c_str(), &recent, &status));
+        if (owner.bridge.generation && status) setResidentStatus(status);
     }
     static auto previous = WheelResult::Disabled;
     if (result != previous) {
@@ -255,7 +335,7 @@ WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& set
     }
     const bool tuned = result == WheelResult::Playing && enabled;
     // 离车时只让实际请求音频的车辆消耗歌曲，不显示歌词。走远后恢复虚拟电台时钟。
-    const bool exterior = result == WheelResult::Exterior && recentNativeFrame(GetTickCount64());
+    const bool exterior = result == WheelResult::Exterior && recent != FALSE;
     return {tuned, tuned || exterior};
 }
 

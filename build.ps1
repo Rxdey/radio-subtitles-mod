@@ -247,6 +247,11 @@ $localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib'
     'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
 
 $common = @("/I$buildDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
+# 打包时固定关闭采样，旧配置中的诊断开关不能启用发行版采样。
+if ($ViceHookRoot) {
+    $common += '/DRADIO_PUBLIC_BUILD'
+    $localSources = $localSources | Where-Object { (Split-Path $_ -Leaf) -ne 'radio-probe.cpp' }
+}
 Push-Location -LiteralPath $buildDir
 try {
     & lib.exe /nologo /machine:x64 "/def:$sourceDir\vicehook.def" /out:ViceHook.lib
@@ -254,7 +259,7 @@ try {
 
     & cl.exe /nologo /c /O2 /MT /W0 /D_CRT_SECURE_NO_WARNINGS stb_vorbis.c "$hookDir/src/buffer.c" "$hookDir/src/hook.c" "$hookDir/src/trampoline.c" "$hookDir/src/hde/hde64.c"
     if ($LASTEXITCODE) { throw 'Cannot compile the Vorbis decoder or station dependencies.' }
-    & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
+    & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
     if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
 
     if ($Check) {
@@ -278,7 +283,7 @@ try {
         if ($LASTEXITCODE) { throw 'Native audio verification build failed.' }
         & .\check-native.exe
         if ($LASTEXITCODE) { throw 'Native audio verification failed.' }
-        & cl.exe @common "/I$sourceDir" "/I$PSScriptRoot/diagnostics" "$PSScriptRoot/tests/check-police.cpp" "$PSScriptRoot/diagnostics/police-capture.cpp" dispatch-localization.obj dispatch-missing.obj police-subtitles.obj /Fe:check-police.exe
+        & cl.exe @common "/I$sourceDir" "/I$PSScriptRoot/diagnostics" "$PSScriptRoot/tests/check-police.cpp" "$PSScriptRoot/diagnostics/police-capture.cpp" dispatch-localization.obj dispatch-grammar.obj dispatch-missing.obj police-subtitles.obj /Fe:check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification build failed.' }
         & .\check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification failed.' }

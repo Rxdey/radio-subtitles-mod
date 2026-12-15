@@ -1,4 +1,6 @@
 #include "dispatch-localization.h"
+#include "dispatch-grammar.h"
+#include "dispatch-missing.h"
 
 #include "vicehook-api.h"
 
@@ -24,7 +26,16 @@ constexpr Translation TEMPLATES[] = {
 
 constexpr Translation DESCRIPTIVE_TERMS[] = {
 #include "../data/dispatch-terms-zh-hans.inc"
+#include "../data/dispatch-slot-terms-zh-hans.inc"
 };
+
+// 完整台词不参与逐个正则匹配，避免词库扩展增加每次播报的匹配成本。
+const auto& fixedLines() {
+    static const std::unordered_map<std::string_view, std::string_view> lines = {
+#include "../data/dispatch-fixed-zh-hans.inc"
+    };
+    return lines;
+}
 
 constexpr Translation GAME_TERMS[] = {
 #include "../data/dispatch-game-terms-zh-hans.inc"
@@ -99,17 +110,43 @@ std::string termOrOriginal(std::string_view text) {
     return std::string(known.empty() ? text : known);
 }
 
+// 商店和楼盘名称只在地点变量内匹配，避免覆盖同名的普通英文单词。
+std::string_view knownPlace(std::string_view text) {
+    static const std::unordered_map<std::string_view, std::string_view> places = {
+#include "../data/dispatch-landmarks-zh-hans.inc"
+    };
+    if (const auto word = knownTerm(text); !word.empty()) return word;
+    const auto key = lowerAscii(normalizeSentence(text));
+    if (auto it = places.find(key); it != places.end()) return it->second;
+    // 句末清理会去掉 Co. 等缩写的结尾句点。
+    if (auto word = knownTerm(key + "."); !word.empty()) return word;
+    if (auto it = places.find(key + "."); it != places.end()) return it->second;
+    return {};
+}
+
 std::string translatePlace(std::string_view text) {
-    if (const auto known = knownTerm(text); !known.empty()) {
-        return std::string(known);
+    if (const auto known = knownPlace(text); !known.empty()) return std::string(known);
+    // A Better You 一类店名自带冠词，拼上街道后也应先按完整店名查找。
+    const auto stripped = stripArticle(text);
+    auto lower = lowerAscii(text);
+    if (stripped.size() != text.size() && knownPlace(text.substr(0, lower.rfind(" on "))).empty()) {
+        lower.erase(0, text.size() - stripped.size());
+        text = stripped;
+        if (const auto word = knownPlace(text); !word.empty()) return std::string(word);
     }
     // 先使用完整官方译名，再把方位和已知地名组合。
-    const auto lower = lowerAscii(text);
     for (const auto& [prefix, suffix] : {Translation{"central ", "中部"}, Translation{"north ", "北部"},
             Translation{"south ", "南部"}, Translation{"west ", "西部"}, Translation{"east ", "东部"}}) {
         if (!lower.starts_with(prefix)) continue;
         const auto name = knownTerm(text.substr(prefix.size()));
         if (!name.empty()) return std::string(name) + std::string(suffix);
+    }
+    // 只有两边都能识别时才拆解路口，避免误拆含 and 的建筑名。
+    const auto crossing = lower.find(" and ");
+    if (crossing != std::string::npos) {
+        const auto a = knownPlace(text.substr(0, crossing));
+        const auto b = knownPlace(text.substr(crossing + 5));
+        if (!a.empty() && !b.empty()) return std::string(a) + "与" + std::string(b) + "交叉口";
     }
     const auto on = lower.rfind(" on ");
     if (on == std::string::npos) {
@@ -118,10 +155,10 @@ std::string translatePlace(std::string_view text) {
 
     const auto building = trim(text.substr(0, on));
     const auto street = trim(text.substr(on + 4));
-    if (knownTerm(building).empty() && knownTerm(street).empty()) {
-        return std::string(text);
-    }
-    return termOrOriginal(street) + "上的" + termOrOriginal(building);
+    const auto site = knownPlace(building);
+    const auto road = knownPlace(street);
+    if (site.empty() && road.empty()) return std::string(text);
+    return std::string(road.empty() ? street : road) + "上的" + std::string(site.empty() ? building : site);
 }
 
 std::optional<std::string> translateProfile(std::string_view text) {
@@ -159,27 +196,47 @@ std::string translateItem(std::string_view text) {
     std::string result;
     while (!text.empty()) {
         if (auto word = knownTerm(text); !word.empty()) return result + std::string(word);
-        const auto space = text.find(' ');
-        if (space == std::string_view::npos) break;
-        const auto prefix = lowerAscii(text.substr(0, space));
+        // 复合修饰语优先，避免将 light colored 拆成“浅”和未翻译的 colored。
         constexpr std::string_view MODIFIERS[] = {
-            "patterned", "branded", "striped", "plaid", "floral", "camouflage", "light", "dark", "bright",
-            "black", "white", "red", "blue", "green", "yellow", "pink", "purple", "brown", "orange",
-            "gray", "grey", "silver", "gold", "beige", "navy", "tan", "khaki"};
-        if (std::find(std::begin(MODIFIERS), std::end(MODIFIERS), prefix) == std::end(MODIFIERS)) break;
-        result += knownTerm(prefix);
-        text = trim(text.substr(space + 1));
+            "brightly colored", "light colored", "dark colored", "heather grey", "heather gray",
+            "multi-colored", "distressed", "stone wash", "acid wash", "bleach wash",
+            "trashed", "beat-up", "wrecked", "dented", "damaged", "modified", "armored",
+            "smoking", "lowered", "lifted", "wrapped", "custom",
+            "gang affiliated", "graphic", "patterned", "branded", "striped", "plaid", "floral",
+            "camouflage", "light", "dark", "bright", "black", "white", "red", "blue", "green",
+            "yellow", "pink", "purple", "brown", "orange", "gray", "grey", "silver", "gold",
+            "beige", "navy", "tan", "khaki"};
+        const auto lower = lowerAscii(text);
+        const auto modifier = std::find_if(std::begin(MODIFIERS), std::end(MODIFIERS), [&](auto word) {
+            return lower.size() > word.size() && lower[word.size()] == ' ' && lower.starts_with(word);
+        });
+        if (modifier == std::end(MODIFIERS)) break;
+        const auto translation = *modifier == "custom" ? std::string_view("定制的") : knownTerm(*modifier);
+        if (translation.empty()) break;
+        result += translation;
+        text = trim(text.substr(modifier->size() + 1));
     }
     return result + std::string(text);
 }
 
+std::string vehicleEra(std::string_view word) {
+    if (word == "vintage") return "复古款";
+    if (word == "late model") return "新款";
+    if ((word.size() == 3 || word.size() == 5) && word.back() == 's' &&
+        word.find_first_not_of("0123456789") == word.size() - 1)
+        return std::string(word.substr(0, word.size() - 1)) + "年代款";
+    return {};
+}
+
 std::string translateVehicle(std::string_view text) {
-    text = stripArticle(text);
+    // 个别车型在原始词表中带有双冠词。
+    text = stripArticle(stripArticle(text));
     std::string era;
-    if (text.size() > 4 && text[0] >= '0' && text[0] <= '9' && text[1] >= '0' && text[1] <= '9' &&
-        text[2] == 's' && text[3] == ' ') {
-        era = std::string(text.substr(0, 2)) + "年代款";
-        text.remove_prefix(4);
+    const auto lower = lowerAscii(text);
+    const auto end = lower.starts_with("late model ") ? 10 : lower.find(' ');
+    if (end != std::string::npos) {
+        era = vehicleEra(std::string_view(lower).substr(0, end));
+        if (!era.empty()) text.remove_prefix(end + 1);
     }
 
     if (const auto known = knownTerm(text); !known.empty()) {
@@ -204,13 +261,12 @@ std::optional<std::string> translateVariable(std::string_view name, std::string_
         text = stripArticle(text);
         // 游戏道路名也可能以 Lane 结尾，只有车道方位才允许独立成句。
         constexpr std::string_view LANES[] = {"left lane", "right lane", "center lane", "middle lane",
-            "inside lane", "outside lane", "fast lane", "slow lane", "oncoming lane"};
+            "outer left lane", "outer right lane", "inside lane", "outside lane", "fast lane", "slow lane", "oncoming lane"};
         const auto lower = lowerAscii(text);
         if (std::find(std::begin(LANES), std::end(LANES), lower) == std::end(LANES)) return std::nullopt;
         return std::string(knownTerm(text));
     }
-    if (name == "landmark") {
-        if (knownTerm(text).empty()) text = stripArticle(text);
+    if (name == "landmark" || name == "place") {
         return translatePlace(text);
     }
     if (name == "height") {
@@ -224,9 +280,6 @@ std::optional<std::string> translateVariable(std::string_view name, std::string_
         if (number.ec != std::errc{} || number.ptr != end || inches < 0 || inches > 11) return std::nullopt;
         const int total = (text[0] - '0') * 12 + inches;
         return std::to_string((total * 254 + 50) / 100) + "厘米";
-    }
-    if (name == "place") {
-        return translatePlace(text);
     }
     if (name == "profile") {
         return translateProfile(text);
@@ -243,6 +296,35 @@ std::optional<std::string> translateVariable(std::string_view name, std::string_
         return translateItem(text);
     }
     return termOrOriginal(stripArticle(text));
+}
+
+// 原始规则中地名自带介词，呼号、速度和年代则各有独立的表示方式。
+std::string translateGrammarSlot(std::string_view name, std::string_view raw) {
+    if (name == "suspect height") return translateVariable("height", raw).value_or(std::string(raw));
+    if (name == "police unit" && raw == "tactical") return "战术警员";
+    if (name == "speed mph") return std::string(raw.substr(0, raw.size() - 3)) + "英里/小时";
+    if (name.ends_with(" knots")) return std::string(raw.substr(0, raw.size() - 6)) + "节";
+    if (name == "vehicle era") return vehicleEra(raw);
+    if (name == "direction") return "向" + termOrOriginal(raw);
+    if (name.ends_with("unit name")) {
+        if (raw.starts_with("air ")) return termOrOriginal(raw);
+        return std::string(raw) + "号警组";
+    }
+    if (name == "a vehicle adjective" && raw == "a custom") return "定制的";
+    if (name == "in area" || name.ends_with("road vehicle class")) {
+        for (std::string_view prefix : {"in ", "on ", "at ", "driving ", "riding "}) {
+            if (!raw.starts_with(prefix)) continue;
+            raw.remove_prefix(prefix.size());
+            break;
+        }
+    }
+    if (name.ends_with("model") || name.ends_with("class")) return translateVehicle(raw);
+    if (name == "crime suspect" && raw == "fugitive") return "逃犯";
+    if (name == "crime suspect" && raw.ends_with(" suspect")) {
+        const auto crime = knownTerm(raw.substr(0, raw.size() - 8));
+        if (!crime.empty()) return std::string(crime) + "嫌疑人";
+    }
+    return translatePlace(raw);
 }
 
 const std::vector<Pattern>& patterns() {
@@ -310,7 +392,7 @@ std::optional<DispatchText> render(const Pattern& pattern, const std::smatch& ma
         // 避免宽泛变量吞掉下一句，带缩写的已知地名仍按整体匹配。
         const auto raw = match[group].str();
         if ((raw.find(". ") != std::string::npos || raw.find("! ") != std::string::npos ||
-             raw.find("? ") != std::string::npos) && knownTerm(raw).empty()) return std::nullopt;
+             raw.find("? ") != std::string::npos) && knownPlace(raw).empty()) return std::nullopt;
         const auto value = translateVariable(name, raw);
         if (!value || value->empty()) {
             return std::nullopt;
@@ -372,6 +454,9 @@ std::optional<DispatchText> translateSentence(std::string_view english) {
         }
         return value;
     };
+    const auto key = std::string_view(lower).substr(repeat ? 8 : 0);
+    if (const auto hit = fixedLines().find(key); hit != fixedLines().end())
+        return finish(DispatchText{std::string(hit->second), {}});
     if (auto report = translateReport(normalized)) return finish(std::move(*report));
     std::smatch match;
     for (const auto& pattern : patterns()) {
@@ -384,11 +469,28 @@ std::optional<DispatchText> translateSentence(std::string_view english) {
     return std::nullopt;
 }
 
+std::optional<DispatchText> translateWithFallback(std::string_view english) {
+    auto primary = translateSentence(english);
+    if (primary && !needsDispatchTranslation(english, *primary)) return primary;
+    // 保留已有精译，只有出现未识别的内容才按完整的游戏语法尝试简译。
+    if (auto event = matchDispatchGrammar(normalizeSentence(english), translateGrammarSlot)) return event;
+    return primary;
+}
+
 }
 
 // 优先整句，再组合独立短句。未知片段保留原文，变量位置按 UTF-8 字节重算。
 DispatchText localizeDispatchText(std::string_view english) {
-    if (auto whole = translateSentence(english)) return std::move(*whole);
+    // 单句只跑一次匹配。多句优先保留旧版逐句精译及高亮。
+    const auto clean = trim(english);
+    const bool multi = clean.find(". ") != std::string_view::npos || clean.find("! ") != std::string_view::npos ||
+                       clean.find("? ") != std::string_view::npos || clean.find("; ") != std::string_view::npos;
+    if (!multi) {
+        if (auto value = translateWithFallback(clean)) return std::move(*value);
+        return {std::string(english), {}};
+    }
+    if (auto whole = translateSentence(clean); whole && !needsDispatchTranslation(clean, *whole))
+        return std::move(*whole);
     DispatchText result;
     std::size_t range = 0;
     bool any = false;
@@ -399,7 +501,7 @@ DispatchText localizeDispatchText(std::string_view english) {
             end = rest.find_first_of(".!?;", end + 1);
         const auto part = rest.substr(0, end == std::string_view::npos ? rest.size() : end + 1);
         rest = trim(rest.substr(part.size()));
-        if (auto translated = translateSentence(part)) {
+        if (auto translated = translateWithFallback(part)) {
             any = true;
             for (auto slot : translated->variables) {
                 if (!slot.length || range == result.variables.size()) break;
@@ -411,6 +513,9 @@ DispatchText localizeDispatchText(std::string_view english) {
             result.text.append(part);
             if (!rest.empty()) result.text += ' ';
         }
+    }
+    if (!any || needsDispatchTranslation(english, result)) {
+        if (auto event = matchDispatchGrammar(normalizeSentence(english), translateGrammarSlot)) return std::move(*event);
     }
     return any ? result : DispatchText{std::string(english), {}};
 }

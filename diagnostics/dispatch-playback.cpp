@@ -1,4 +1,5 @@
 #include "dispatch-playback.h"
+#include "police-trace.h"
 
 #include "police-radio-events.h"
 #include "police-runtime.h"
@@ -46,11 +47,18 @@ struct Line {
     std::uint64_t hash = 0;
     ULONGLONG recordedAt = 0;
     Text text{};
+    DispatchSelection selection{};
+    std::uint64_t id = 0;
 };
 
 struct Voice {
     void* address = nullptr;
     Line line{};
+    std::uint64_t controller = 0;
+    std::uint64_t command = 0;
+    ULONGLONG boundAt = 0;
+    bool alternate = false;
+    bool ambiguous = false;
 };
 
 std::uintptr_t imageBase = 0;
@@ -72,7 +80,7 @@ bool readValue(const void* address, T& value) {
         copied == sizeof(value);
 }
 
-void bindVoice(void* voice, const void* command, std::uintptr_t caller) {
+void bindVoice(void* voice, void* controller, const void* command, std::uintptr_t caller, bool alternate) {
     if (!police_runtime::enabled() || caller != imageBase + INITIALIZE_RETURN_RVA || !command) {
         return;
     }
@@ -88,7 +96,7 @@ void bindVoice(void* voice, const void* command, std::uintptr_t caller) {
     }
 
     const auto now = GetTickCount64();
-    const std::lock_guard lock(mutex);
+    std::unique_lock lock(mutex);
     for (auto& record : voices) {
         if (record.address == voice) {
             record.address = nullptr;
@@ -98,6 +106,8 @@ void bindVoice(void* voice, const void* command, std::uintptr_t caller) {
     if (!isScanner || !hasText) {
         return;
     }
+    const char* result = "no-text-match";
+    std::uint64_t lineId = 0;
     for (std::uint64_t index = 0; index < std::min<std::uint64_t>(lineSequence, lines.size()); ++index) {
         const auto& line = lines[(lineSequence - index - 1) % LINE_SLOTS];
         if (line.hash != hash || now - line.recordedAt >= LINE_CACHE_MS) {
@@ -108,11 +118,31 @@ void bindVoice(void* voice, const void* command, std::uintptr_t caller) {
         const auto slot = std::find_if(voices.begin(), voices.end(), [&](const Voice& item) {
             return !item.address || now - item.line.recordedAt >= LINE_CACHE_MS;
         });
+        lineId = line.id;
+        result = "slots-full";
         if (slot != voices.end()) {
-            *slot = {voice, line};
+            result = "bound";
+            *slot = {voice, line, reinterpret_cast<std::uintptr_t>(controller),
+                     reinterpret_cast<std::uintptr_t>(command), now, alternate};
+            // 同一正文可能在缓存期内由多次构造产生。保留播放逻辑，诊断时标出歧义。
+            if (police_runtime::diagnostics()) {
+                slot->ambiguous = std::any_of(lines.begin(), lines.end(), [&](const Line& other) {
+                    return other.id && other.id != line.id && other.hash == hash &&
+                        now - other.recordedAt < LINE_CACHE_MS;
+                });
+            }
             pendingVoices.store(true, std::memory_order_release);
         }
-        return;
+        break;
+    }
+    lock.unlock();
+    // 已创建但没有启动的任务也保留记录，和字幕层的过滤分开统计。
+    if (police_runtime::diagnostics()) {
+        char message[240]{};
+        std::snprintf(message, sizeof(message),
+            "[PoliceTask] tick=%llu line=%llu textHash=0x%016llX task=%016llX result=%s",
+            now, lineId, hash, police_runtime::traceToken(reinterpret_cast<std::uintptr_t>(voice)), result);
+        logLine(message);
     }
 }
 
@@ -140,6 +170,7 @@ void finishUpdate(void* voice, unsigned state) {
     }
 
     PoliceDispatchEvent shown{};
+    police_runtime::DispatchTrace trace{};
     {
         const std::lock_guard lock(mutex);
         const auto now = GetTickCount64();
@@ -154,6 +185,11 @@ void finishUpdate(void* voice, unsigned state) {
             shown.sequence = ++eventSequence;
             shown.startedAt = now;
             shown.text = record.line.text;
+            if (police_runtime::diagnostics()) {
+                const auto& line = record.line;
+                trace = {line.id, line.hash, line.recordedAt, record.boundAt, record.controller, record.command,
+                         line.selection, record.alternate, record.ambiguous};
+            }
             shown.durationMs = estimateDispatchDuration(shown.text.data());
             events[(shown.sequence - 1) % EVENT_SLOTS] = shown;
             record.address = nullptr;
@@ -167,23 +203,22 @@ void finishUpdate(void* voice, unsigned state) {
         char message[POLICE_DISPATCH_TEXT_BYTES + 90]{};
         std::snprintf(message, sizeof(message), "[PoliceDispatchPlayback] Started: %s", shown.text.data());
         logLine(message);
-        char event[120]{};
-        std::snprintf(event, sizeof(event), "[PoliceDispatchPlayback] seq=%llu tick=%llu duration=%u",
-            shown.sequence, shown.startedAt, shown.durationMs);
-        logLine(event);
+        const auto event = police_runtime::formatDispatchTrace(trace, shown.sequence, shown.startedAt,
+            shown.durationMs, reinterpret_cast<std::uintptr_t>(voice));
+        logLine(event.data());
     }
 }
 
 void WINAPI initializeNormalVoice(void* voice, void* controller, const void* command) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     normalVoice.init.load(std::memory_order_acquire)(voice, controller, command);
-    bindVoice(voice, command, caller);
+    bindVoice(voice, controller, command, caller, false);
 }
 
 void WINAPI initializeAlternateVoice(void* voice, void* controller, const void* command) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     alternateVoice.init.load(std::memory_order_acquire)(voice, controller, command);
-    bindVoice(voice, command, caller);
+    bindVoice(voice, controller, command, caller, true);
 }
 
 unsigned WINAPI updateNormalVoice(void* voice) {
@@ -245,7 +280,7 @@ void installDispatchPlayback(std::uintptr_t gameBase) {
     logLine(message);
 }
 
-void rememberDispatchText(const char* text) {
+void rememberDispatchText(const char* text, DispatchSelection selection) {
     const auto hash = hashText.load(std::memory_order_acquire);
     const auto length = std::strlen(text);
     if (!hash || !length || length >= POLICE_DISPATCH_TEXT_BYTES) {
@@ -253,11 +288,23 @@ void rememberDispatchText(const char* text) {
     }
 
     const auto key = hash(text, length);
-    const std::lock_guard lock(mutex);
+    std::unique_lock lock(mutex);
     auto& record = lines[lineSequence++ % LINE_SLOTS];
     record.hash = key;
+    record.selection = selection;
+    record.id = lineSequence;
     record.recordedAt = GetTickCount64();
     std::memcpy(record.text.data(), text, length + 1);
+    const auto line = record.id;
+    const auto tick = record.recordedAt;
+    lock.unlock();
+    if (police_runtime::diagnostics()) {
+        char message[200]{};
+        std::snprintf(message, sizeof(message),
+            "[PoliceLine] tick=%llu line=%llu textHash=0x%016llX rule=0x%08X variant=%d known=%u",
+            tick, line, key, selection.rule, selection.variant, static_cast<unsigned>(selection.known));
+        logLine(message);
+    }
 }
 
 extern "C" __declspec(dllexport) unsigned WINAPI readPoliceDispatchEvents(
