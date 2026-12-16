@@ -40,7 +40,7 @@ struct Settings {
     bool police = true;
     bool policeCapture = false;
     AmbientDispatch ambient = AmbientDispatch::Dim;
-    bool nativeAudio = false;
+    bool nativeAudio = true;
     std::array<WORD, 3> keys{CTRL_ALT | '7', CTRL_ALT | VK_LEFT, CTRL_ALT | VK_RIGHT};
     bool operator==(const Settings&) const = default;
 };

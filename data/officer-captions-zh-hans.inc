@@ -1,4 +1,8 @@
 // 仅提供已知语音类别的摘要。具体类别放在通用前缀之前。
+        {"dispatch_gotten_onto_vehicle_", "［嫌疑人爬上车辆］"},
+        {"dispatch_set_the_box_", "［警组布设包围圈］"},
+        {"dispatch_dirty_cop_handover_", "［警员交接］"},
+        {"radio_dispatch_report_nothing_", "［未发现异常］"},
         {"dispatch_cancel_wanted_vehicle_", "［取消车辆通缉］"},
         {"dispatch_police_vehicle_chase_", "［警车正在追击］"},
         {"dispatch_lost_subject_", "［报告失去目标］"},
@@ -100,6 +104,7 @@
         {"air_negative_response_", "［空中警组否定］"},
         {"air_falling_back_", "［空中警组正在撤离］"},
         {"air_refuelling_", "［空中警组报告燃油补给情况］"},
+        {"air_taking_fire_fleeing_", "［空中警组遭到射击，正在撤离］"},
         {"air_taking_fire_", "［空中警组遭到射击］"},
         {"air_shot_", "［空中警组遭到射击］"},
         {"air_pinned_down_", "［空中警组遭到射击］"},

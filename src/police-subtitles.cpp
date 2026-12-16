@@ -29,7 +29,7 @@ const char* speakerName(PoliceSpeaker speaker) {
 }
 
 std::string_view airPrefix(std::string_view label) {
-    for (std::string_view prefix : {"air_unit_one_dispatch_", "air_unit_two_dispatch_", "air_unit_gen_dispatch_"}) {
+    for (std::string_view prefix : {"air_unit_one_", "air_unit_two_", "air_unit_gen_"}) {
         if (label.starts_with(prefix)) return prefix;
     }
     return {};
@@ -78,8 +78,18 @@ const char* policeCaptionFor(const char* name) {
     std::string_view label(name);
     std::string air;
     if (const auto prefix = airPrefix(label); !prefix.empty()) {
+        const auto report = label.substr(prefix.size());
+        if (!report.starts_with("dispatch_")) {
+            static constexpr std::pair<std::string_view, const char*> observations[] = {
+#include "../data/air-reports-zh-hans.inc"
+            };
+            for (const auto& [key, caption] : observations) {
+                if (report.starts_with(key)) return caption;
+            }
+            return nullptr;
+        }
         air = "air_";
-        air.append(label.substr(prefix.size()));
+        air.append(report.substr(std::string_view("dispatch_").size()));
         label = air;
     }
     // 这些名称只验证了语音类别。方括号用于标明事件提示，避免把它当逐字译文。

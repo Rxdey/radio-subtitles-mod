@@ -59,6 +59,8 @@ struct Voice {
     ULONGLONG boundAt = 0;
     bool alternate = false;
     bool ambiguous = false;
+    unsigned observedUpdates = 0;
+    unsigned lastState = 0;
 };
 
 std::uintptr_t imageBase = 0;
@@ -80,6 +82,28 @@ bool readValue(const void* address, T& value) {
         copied == sizeof(value);
 }
 
+// 只记录观察到的生命周期，不将超时推断为用户实际听到了播报。
+struct Unstarted {
+    std::uint64_t line{};
+    ULONGLONG bound{};
+    unsigned updates{};
+    unsigned state{};
+};
+
+void logUnstarted(const Unstarted& item, const char* reason, ULONGLONG now) {
+    if (!item.line || !police_runtime::diagnostics()) return;
+    char message[180]{};
+    std::snprintf(message, sizeof(message),
+        "[PoliceUnstarted] tick=%llu line=%llu bound=%llu result=%s updates=%u lastState=%u",
+        now, item.line, item.bound, reason, item.updates, item.state);
+    logLine(message);
+}
+
+Unstarted retire(Voice& voice) {
+    voice.address = nullptr;
+    return {voice.line.id, voice.boundAt, voice.observedUpdates, voice.lastState};
+}
+
 void bindVoice(void* voice, void* controller, const void* command, std::uintptr_t caller, bool alternate) {
     if (!police_runtime::enabled() || caller != imageBase + INITIALIZE_RETURN_RVA || !command) {
         return;
@@ -95,15 +119,18 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
         logLine("[PoliceDispatchPlayback] Could not read the scanner sound and text IDs.");
     }
 
-    const auto now = GetTickCount64();
+    Unstarted replaced{}, expired{};
     std::unique_lock lock(mutex);
+    const auto now = GetTickCount64();
     for (auto& record : voices) {
-        if (record.address == voice) {
-            record.address = nullptr;
+        if (voice && record.address == voice) {
+            replaced = retire(record);
         }
     }
     // 正文可能在其他通道复用，广播音效 ID 用于确认这是警用调度语音。
     if (!isScanner || !hasText) {
+        lock.unlock();
+        logUnstarted(replaced, "reused", now);
         return;
     }
     const char* result = "no-text-match";
@@ -121,6 +148,7 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
         lineId = line.id;
         result = "slots-full";
         if (slot != voices.end()) {
+            if (slot->address) expired = retire(*slot);
             result = "bound";
             *slot = {voice, line, reinterpret_cast<std::uintptr_t>(controller),
                      reinterpret_cast<std::uintptr_t>(command), now, alternate};
@@ -136,6 +164,8 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
         break;
     }
     lock.unlock();
+    logUnstarted(replaced, "reused", now);
+    logUnstarted(expired, "expired", now);
     // 已创建但没有启动的任务也保留记录，和字幕层的过滤分开统计。
     if (police_runtime::diagnostics()) {
         char message[240]{};
@@ -165,20 +195,35 @@ std::uint32_t estimateDispatchDuration(std::string_view text) {
 }
 
 void finishUpdate(void* voice, unsigned state) {
-    if (!police_runtime::enabled() || state != VOICE_STARTED || !pendingVoices.load(std::memory_order_acquire)) {
+    if (!voice || !police_runtime::enabled() || !pendingVoices.load(std::memory_order_acquire)) return;
+    if (state != VOICE_STARTED) {
+        // 非启动状态只做尽力采集，音频线程不等待诊断锁。
+        if (!police_runtime::diagnostics()) return;
+        const std::unique_lock lock(mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        for (auto& record : voices) {
+            if (record.address != voice) continue;
+            ++record.observedUpdates;
+            record.lastState = state;
+            break;
+        }
         return;
     }
 
     PoliceDispatchEvent shown{};
+    Unstarted expired{};
     police_runtime::DispatchTrace trace{};
     {
         const std::lock_guard lock(mutex);
         const auto now = GetTickCount64();
         for (auto& record : voices) {
-            if (record.address && now - record.line.recordedAt >= LINE_CACHE_MS) {
-                record.address = nullptr;
-            }
             if (record.address != voice) {
+                if (!police_runtime::diagnostics() && record.address && now - record.line.recordedAt >= LINE_CACHE_MS)
+                    record.address = nullptr;
+                continue;
+            }
+            if (now - record.line.recordedAt >= LINE_CACHE_MS) {
+                expired = retire(record);
                 continue;
             }
 
@@ -199,6 +244,7 @@ void finishUpdate(void* voice, unsigned state) {
             std::memory_order_relaxed);
     }
 
+    logUnstarted(expired, "expired", GetTickCount64());
     if (shown.sequence && police_runtime::diagnostics()) {
         char message[POLICE_DISPATCH_TEXT_BYTES + 90]{};
         std::snprintf(message, sizeof(message), "[PoliceDispatchPlayback] Started: %s", shown.text.data());
@@ -255,6 +301,24 @@ bool replaceSlot(std::uintptr_t slotRva, std::uintptr_t originalRva, Fn callback
     return previous == expected;
 }
 
+}
+
+void expireDispatchTasks() {
+    if (!pendingVoices.load(std::memory_order_acquire)) return;
+    std::array<Unstarted, LINE_SLOTS> expired{};
+    std::size_t count = 0;
+    {
+        const std::lock_guard lock(mutex);
+        const auto now = GetTickCount64();
+        bool pending = false;
+        for (auto& item : voices) {
+            if (!item.address) continue;
+            if (now - item.line.recordedAt >= LINE_CACHE_MS) expired[count++] = retire(item);
+            else pending = true;
+        }
+        pendingVoices.store(pending, std::memory_order_release);
+    }
+    for (std::size_t i = 0; i < count; ++i) logUnstarted(expired[i], "expired", GetTickCount64());
 }
 
 void installDispatchPlayback(std::uintptr_t gameBase) {

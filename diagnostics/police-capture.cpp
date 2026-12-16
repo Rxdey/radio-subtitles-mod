@@ -11,7 +11,7 @@ namespace {
 
 constexpr ULONGLONG PRE_ROLL_MS = 10000;
 constexpr ULONGLONG POST_ROLL_MS = 12000;
-// 每 50 ms 最多 10 组，覆盖完整的通缉前十秒，输出副本仅由诊断线程使用。
+// 每秒补充 200 组额度，最多突发 50 组。缓冲覆盖通缉前十秒及控制线程轮询间隔。
 constexpr std::size_t SAMPLE_SLOTS = 2304;
 
 std::atomic<ULONGLONG> lastWantedAt{0};

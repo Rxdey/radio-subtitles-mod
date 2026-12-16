@@ -21,7 +21,10 @@ if ($Game -or $AudioIndex) {
     if ($LASTEXITCODE) { throw 'Could not build police radio references.' }
 }
 if (!(Test-Path -LiteralPath $reference -PathType Leaf)) {
-    throw 'First build needs -Game and -AudioIndex to generate police radio fingerprints. See README.md.'
+    throw 'First build needs -Game and -AudioIndex to generate police radio fingerprints. See DEVELOPMENT.md.'
+}
+if ((Get-Content -LiteralPath $reference -TotalCount 1) -notlike '// Police reference v2.*') {
+    throw 'Outdated police fingerprints. Rebuild once with -Game and -AudioIndex. See DEVELOPMENT.md.'
 }
 $policeSources = @('police-radio-probe','police-capture','dispatch-text-probe','dispatch-playback') |
     ForEach-Object { Join-Path $policeDir "$_.cpp" }
@@ -287,6 +290,8 @@ try {
         if ($LASTEXITCODE) { throw 'Police subtitle verification build failed.' }
         & .\check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification failed.' }
+        & .\check-police.exe --reference 'police-radio-diagnostics/police-radio-reference.inc'
+        if ($LASTEXITCODE) { throw 'Police clip caption verification failed.' }
         $exports = & dumpbin.exe /exports .\radio-subtitles.asi
         if ($LASTEXITCODE) { throw 'Cannot inspect exports.' }
         foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEvents','readPoliceDispatchEvents','reportPoliceRadioWanted') {

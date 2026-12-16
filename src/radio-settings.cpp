@@ -27,7 +27,8 @@ Settings legacySettings(const fs::path& dir) {
         result.volume < 0 || result.volume > 100) {
         throw std::runtime_error("Invalid self-radio.cfg");
     }
-    // 旧版配置在三个快捷键后结束，默认继续独立播放。
+    // 早期配置只支持独立播放，迁移时保留原有行为。
+    result.nativeAudio = false;
     in >> std::ws;
     if (!in.eof() && !(in >> result.nativeAudio)) throw std::runtime_error("Invalid audio output setting");
     result.name = wide(name);
@@ -173,7 +174,7 @@ void saveSettings(const fs::path& dir, const Settings& options) {
     temp += ".tmp";
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << "; UTF-8  自电台与字幕。修改后请在设置中重新载入，或重启游戏。\n"
-           "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 可选 independent / native。\n"
+           "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 默认 native（切换到此模式需重启游戏），可选 independent。\n"
            "; 音量 0 至 100。QualitySuffix 可选 keep / known / last。\n"
            "; Police 可单独关闭实验性警用字幕。PoliceCapture 仅用于诊断，会产生大量日志。\n"
            "; 非通缉调度 AmbientDispatch 可选 dim（弱化）/ hide（隐藏）/ normal（正常）。\n"

@@ -3,6 +3,7 @@
 #include "police-radio-events.h"
 #include "police-capture.h"
 #include "police-match.h"
+#include "police-sample-budget.h"
 #include "police-voice-index.h"
 #include "police-trace.h"
 #include "dispatch-text-probe.h"
@@ -35,14 +36,6 @@ constexpr DWORD CONTROL_POLL_MS = 100;
 constexpr int KEY_DOWN = 0x8000;
 constexpr std::size_t VOICE_SLOTS = 512;
 
-constexpr ULONGLONG SAMPLE_WINDOW_MS = 50;
-constexpr unsigned GENERIC_PER_WINDOW = 6;
-constexpr unsigned RESERVED_PER_WINDOW = 4;
-constexpr ULONGLONG REPEAT_WINDOW_MS = 2000;
-struct RecentSample {
-    std::array<std::uint64_t, radio_subtitles::POLICE_SAMPLE_PACKET_COUNT> hashes{};
-    ULONGLONG at{};
-};
 constexpr std::size_t EVENT_SLOTS = 32;
 constexpr char AUTOMATIC_MATCH_LOG_EXPORT[] = "policeRadioProbeLogsMatches";
 
@@ -106,9 +99,8 @@ std::mutex eventMutex;
 std::uint64_t eventSequence = 0;
 std::array<OtherVoice, VOICE_SLOTS> otherVoices{};
 std::mutex voiceMutex;
-std::array<RecentSample, 2048> recentSamples{};
-unsigned voiceLogCount = 0, referenceCount = 0;
-ULONGLONG voiceLogWindow = 0;
+radio_subtitles::SampleBudget budget;
+std::atomic<std::uint64_t> voiceSampleDuplicates{0};
 std::atomic<std::uint64_t> voiceSampleBusy{0};
 std::atomic<std::uint64_t> voiceSampleLimited{0};
 
@@ -190,25 +182,17 @@ void collectVoiceSample(void* connection, const CommandId& id, std::uint64_t has
         return;
     }
 
-    // 诊断限流与实时识别分开。已知语音有独立配额，重复环境音不占用新样本名额。
-    const auto window = now / SAMPLE_WINDOW_MS;
-    if (voiceLogWindow != window) {
-        voiceLogCount = referenceCount = 0;
-        voiceLogWindow = window;
-    }
-    const auto keyHash = sample.hashes[0] ^ sample.hashes[1] ^ sample.hashes[2];
-    auto& recent = recentSamples[keyHash % recentSamples.size()];
-    if (!sample.referenceMask && recent.hashes == sample.hashes && now - recent.at < REPEAT_WINDOW_MS)
+    using Decision = radio_subtitles::SampleBudget::Decision;
+    switch (budget.take(sample, now)) {
+    case Decision::Duplicate:
+        voiceSampleDuplicates.fetch_add(1, std::memory_order_relaxed);
         return;
-    if (sample.referenceMask && referenceCount < RESERVED_PER_WINDOW) {
-        ++referenceCount;
-    } else if (voiceLogCount < GENERIC_PER_WINDOW) {
-        ++voiceLogCount;
-    } else {
+    case Decision::Limited:
         voiceSampleLimited.fetch_add(1, std::memory_order_relaxed);
         return;
+    case Decision::Accept:
+        break;
     }
-    recent = {sample.hashes, now};
     sample.sampledAt = now;
     sample.connection = connection;
     sample.context = id.context;
@@ -292,7 +276,7 @@ DWORD WINAPI captureControl(void*) {
     bool wasPressed = false;
     auto nextSummary = GetTickCount64() + CAPTURE_MS;
     std::uint64_t lastBusy = 0;
-    std::uint64_t lastLimited = 0;
+    std::uint64_t lastLimited = 0, lastDuplicates = 0;
     while (true) {
         const auto now = GetTickCount64();
         if (!police_runtime::diagnostics()) {
@@ -314,20 +298,23 @@ DWORD WINAPI captureControl(void*) {
         } else if (now >= expiresAt && captureGeneration.exchange(0, std::memory_order_relaxed)) {
             reportCapture();
         }
+        expireDispatchTasks();
         radio_subtitles::flushPoliceCapture(now, captureGeneration.load(std::memory_order_relaxed) != 0);
         if (now >= nextSummary) {
             const auto busy = voiceSampleBusy.load(std::memory_order_relaxed);
             const auto limited = voiceSampleLimited.load(std::memory_order_relaxed);
-            if (busy != lastBusy || limited != lastLimited) {
-                char message[160]{};
+            const auto duplicates = voiceSampleDuplicates.load(std::memory_order_relaxed);
+            if (busy != lastBusy || limited != lastLimited || duplicates != lastDuplicates) {
+                char message[224]{};
                 std::snprintf(message, sizeof(message),
-                    "[PoliceRadioCapture] sampling limits tick=%llu busy=%llu rateLimited=%llu sinceTick=%llu",
-                    now, busy - lastBusy, limited - lastLimited, nextSummary - CAPTURE_MS);
+                    "[PoliceRadioCapture] sampling limits tick=%llu busy=%llu rateLimited=%llu sinceTick=%llu duplicates=%llu",
+                    now, busy - lastBusy, limited - lastLimited, nextSummary - CAPTURE_MS, duplicates - lastDuplicates);
                 logLine(message);
             }
             nextSummary = now + CAPTURE_MS;
             lastBusy = busy;
             lastLimited = limited;
+            lastDuplicates = duplicates;
         }
         wasPressed = pressed;
         Sleep(CONTROL_POLL_MS);

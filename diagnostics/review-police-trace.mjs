@@ -20,12 +20,12 @@ function readRules(path) {
 }
 
 async function review(lines, rules) {
-    const playback = [], audio = [], built = [], tasks = [];
+    const playback = [], audio = [], built = [], tasks = [], retired = [];
     const results = new Map();
     let session = 0;
     const pendingText = [];
     for await (const line of lines) {
-        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task)\] (.*)/);
+        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task|Unstarted)\] (.*)/);
         if (!record) continue;
         const [, channel, body] = record;
         if (body.startsWith("Voice task observers:")) {
@@ -39,6 +39,7 @@ async function review(lines, rules) {
         const fields = Object.fromEntries(Array.from(body.matchAll(/(\w+)=(\S+)/g), m => [m[1], m[2]]));
         if (!fields.tick) continue;
         const row = { ...fields, session, tick: Number(fields.tick) };
+        if (channel === "Unstarted") retired.push(row);
         if (channel === "Line") built.push(row);
         if (channel === "Task") tasks.push(row);
         if (channel === "DispatchPlayback" && body.startsWith("seq=")) {
@@ -66,7 +67,21 @@ async function review(lines, rules) {
     const taskKey = row => [lineKey(row), row.task, row.bound ?? row.tick].join("/");
     const bound = new Set(tasks.filter(row => row.result === "bound").map(lineKey));
     const started = new Set(playback.map(taskKey));
+    const pending = tasks.filter(row => row.result === "bound" && !started.has(taskKey(row)));
+    const byLine = new Map(built.map(row => [lineKey(row), row]));
+    const outcomes = new Map(retired.map(row => [[row.session, row.line, row.bound].join("/"), row]));
+    const unstarted = pending.map(task => {
+        const line = byLine.get(lineKey(task));
+        const outcome = outcomes.get([task.session, task.line, task.tick].join("/"));
+        return { task, line, rules: line?.known === "1" ? rules.get(Number(line.rule)) ?? [] : [],
+            reason: outcome?.result ?? "unobserved", updates: outcome?.updates, lastState: outcome?.lastState };
+    });
     for (const clip of audio) {
+        // 调度回应是独立播报。保留下一条的时间差，绝不据此合并或覆盖字幕。
+        const next = playback.find(play => play.session === clip.session && play.tick >= clip.tick);
+        if (next && next.tick - clip.tick <= 4000) {
+            clip.nextDispatch = { seq: next.seq, delayMs: next.tick - clip.tick, rules: next.rules };
+        }
         clip.candidates = [];
         for (const play of playback) {
             const deltaMs = clip.tick - play.tick;
@@ -79,14 +94,16 @@ async function review(lines, rules) {
     const summary = {
         formatted: built.length, withoutBinding: built.filter(row => !bound.has(lineKey(row))).length,
         bindingFailed: tasks.filter(row => row.result !== "bound").length,
-        boundWithoutStart: tasks.filter(row => row.result === "bound" && !started.has(taskKey(row))).length,
+        boundWithoutStart: pending.length,
+        expired: unstarted.filter(row => row.reason === "expired").length,
+        reused: unstarted.filter(row => row.reason === "reused").length,
         playback: playback.length, withText: playback.filter(row => row.text).length, ruleResolved: playback.filter(row => row.rules?.length).length,
         ambiguous: playback.filter(row => row.selection === "ambiguous").length,
         audio: audio.length, audioWithResult: audio.filter(row => row.results.length).length,
         nearby: audio.filter(row => row.candidates.length).length,
         tokenOverlap: audio.filter(row => row.candidates.some(c => c.sharedTokens.length)).length
     };
-    return { summary, built, tasks, playback, audio };
+    return { summary, built, tasks, playback, audio, unstarted };
 }
 
 async function check() {
@@ -100,14 +117,20 @@ async function check() {
         "[PoliceSubtitle] source=officer seq=1 start=110 tick=120 result=outside-pursuit",
         "[PoliceSubtitle] source=dispatch seq=1 start=100 tick=150 result=caption-active",
         "[PoliceRadioProbe] decoder match: sample seq=2 tick=3000 packetContext=A",
+        "[PoliceTask] tick=3010 line=3 textHash=y task=A result=bound",
+        "[PoliceUnstarted] tick=3160 line=3 bound=3010 result=reused updates=3 lastState=2",
+        "[PoliceTask] tick=4000 line=4 textHash=z task=B result=bound",
+        "[PoliceUnstarted] tick=24000 line=4 bound=4000 result=expired updates=0 lastState=0",
         "[PoliceDispatchPlayback] Voice task observers: ready / ready.",
         "[PoliceRadioProbe] decoder match: sample seq=1 tick=110 packetContext=A"
     ];
     const report = await review(sample, new Map([[17, ["sample"]]]));
-    assert.deepEqual(report.summary, { formatted: 1, withoutBinding: 0, bindingFailed: 0, boundWithoutStart: 0,
+    assert.deepEqual(report.summary, { formatted: 1, withoutBinding: 0, bindingFailed: 0, boundWithoutStart: 2, expired: 1, reused: 1,
         playback: 2, withText: 1, ruleResolved: 1, ambiguous: 1, audio: 3, audioWithResult: 1, nearby: 1, tokenOverlap: 1 });
     assert.deepEqual(report.audio[0].candidates.map(c => c.sharedTokens), [["task"], []]);
     assert.deepEqual(report.playback[0].results, ["caption-active"]);
+    assert.equal(report.audio[0].nextDispatch.delayMs, 90);
+    assert.equal(report.unstarted[0].lastState, "2");
 }
 
 const [log, grammar, output] = process.argv.slice(2);

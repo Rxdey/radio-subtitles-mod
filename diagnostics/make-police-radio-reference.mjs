@@ -2,7 +2,18 @@ import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } 
 import { gunzipSync } from "node:zlib";
 
 const BLOCK_BYTES = 2048;
-const MAX_BLOCKS = 8;
+const DENSE_BLOCKS = 8;
+const TAIL_PACKETS = 4;
+const airData = readFileSync(new URL("../data/air-reports-zh-hans.inc", import.meta.url), "utf8");
+const airPrefixes = Array.from(airData.matchAll(/\{"([a-z0-9_]+)",/g), m => m[1]);
+if (!airPrefixes.length) throw new Error("Missing air report prefixes");
+
+function isReport(name) {
+    if (/^(?:air_unit_(?:gen|one|two)_)?dispatch_[a-z0-9_]+$/.test(name)) return true;
+    if (/^radio_dispatch_report_nothing_\d+$/.test(name)) return true;
+    const air = name.match(/^air_unit_(?:gen|one|two)_(.+)$/);
+    return air && airPrefixes.some(prefix => air[1].startsWith(prefix));
+}
 const MAX_PACKET_BYTES = 1275;
 const MIN_PACKET_BYTES = 32;
 // 分块内完整收集：跳过片头进入播放时也有相邻包可交叉确认。
@@ -20,12 +31,12 @@ function hashPacket(packet) {
 }
 
 function collectSignatures(archive, offset, bytes) {
-    const data = Buffer.alloc(Math.min(bytes, BLOCK_BYTES * MAX_BLOCKS));
+    const data = Buffer.alloc(bytes);
     if (readSync(archive, data, 0, data.length, offset) !== data.length) {
         throw new Error(`Could not read stream data at 0x${offset.toString(16)}.`);
     }
 
-    const signatures = new Set();
+    const signatures = new Map();
     // 逐块读取小端包长度，让每个指纹只覆盖编码后的 Opus 包。
     for (let block = 0; block < data.length; block += BLOCK_BYTES) {
         const end = Math.min(block + BLOCK_BYTES, data.length);
@@ -38,7 +49,10 @@ function collectSignatures(archive, offset, bytes) {
             }
             header = start + length;
             if (length >= MIN_PACKET_BYTES) {
-                signatures.add(hashPacket(data.subarray(start, header)));
+                // 全流检查碰撞。后段每块仅保留相邻的四包，兼顾中途开始播放与索引体积。
+                const hash = hashPacket(data.subarray(start, header));
+                const keep = block < DENSE_BLOCKS * BLOCK_BYTES || packets < TAIL_PACKETS;
+                signatures.set(hash, keep || signatures.get(hash) === true);
                 ++packets;
             }
         }
@@ -61,7 +75,7 @@ function main() {
     const names = new Map();
     for (const bank of index.banks) {
         for (const [id, name] of Object.entries(bank.names ?? {})) {
-            if (/^(?:air_unit_(?:gen|one|two)_)?dispatch_[a-z0-9_]+$/.test(name)) {
+            if (isReport(name)) {
                 names.set(Number(id), name);
             }
         }
@@ -85,9 +99,9 @@ function main() {
                 }
                 const clipIndex = clips.length;
                 clips.push({ bank: bank.off, stream, samples, rate, name: names.get(stream) });
-                for (const hash of hashes) {
+                for (const [hash, keep] of hashes) {
                     // 同一个包出现在不同录音时，舍弃该指纹，避免误报版本。
-                    signatures.set(hash, signatures.has(hash) ? -1 : clipIndex);
+                    signatures.set(hash, !keep || signatures.has(hash) ? -1 : clipIndex);
                 }
             }
         }
@@ -119,7 +133,7 @@ function main() {
     const fingerprints = matches.map(([hash, clipIndex]) =>
         `    {0x${hash.toString(16)}ull, ${selected[clipIndex]}u},`);
     writeFileSync(outputPath, [
-        "// Generated from the local audio archive. Includes fingerprints only.",
+        "// Police reference v2. Local fingerprints only.",
         "constexpr Clip CLIPS[] = {", ...rows, "};",
         "constexpr Fingerprint FINGERPRINTS[] = {", ...fingerprints, "};", "",
     ].join("\n"), "utf8");

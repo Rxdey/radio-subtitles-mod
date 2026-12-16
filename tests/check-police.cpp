@@ -1,5 +1,6 @@
 #include "police-capture.h"
 #include "police-match.h"
+#include "police-sample-budget.h"
 #include "police-voice-index.h"
 #include "police-trace.h"
 #include "dispatch-missing.h"
@@ -64,6 +65,26 @@ void record(ULONGLONG now, unsigned decoder) {
     sample.decoder = decoder;
     sample.hashes = {0xA, 0xB, 0xC};
     recordPoliceVoiceSample(sample);
+}
+
+bool checkBudget() {
+    static SampleBudget budget;
+    using Result = SampleBudget::Decision;
+    PoliceVoiceSample sample{};
+    for (unsigned i = 1; i <= 30; ++i) {
+        sample.hashes = {i, 101, 102};
+        if (budget.take(sample, 1000) != Result::Accept) return false;
+    }
+    if (budget.take(sample, 1001) != Result::Duplicate) return false;
+    sample.hashes[0] = 31;
+    if (budget.take(sample, 1002) != Result::Limited) return false;
+    sample.referenceMask = 7;
+    for (int i = 0; i < 20; ++i)
+        if (budget.take(sample, 1003) != Result::Accept) return false;
+    if (budget.take(sample, 1049) != Result::Limited) return false;
+    sample.referenceMask = 0;
+    return budget.take(sample, 1050) == Result::Accept &&
+        budget.take(sample, 11049) == Result::Duplicate && budget.take(sample, 11050) == Result::Accept;
 }
 
 bool checkCapture() {
@@ -146,7 +167,8 @@ bool checkAirUnit() {
     const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
     dispatchEvents.clear();
     for (const auto name : {"air_unit_one_dispatch_arrived_on_scene_01", "air_unit_two_dispatch_en_route_01",
-                            "air_unit_gen_dispatch_en_route_01", "dispatch_boat_chase_01"}) {
+                            "air_unit_gen_dispatch_en_route_01", "air_unit_gen_suspect_armed_heavy_weapon_02",
+                            "radio_dispatch_report_nothing_03", "dispatch_boat_chase_01"}) {
         const bool air = std::string_view(name).starts_with("air_unit_");
         PoliceSubtitles subs;
         officerEvents = {{1, 40000, 2000, name}};
@@ -193,7 +215,9 @@ bool checkAmbient() {
     if (subs.display(61500)[0].text) return false;
     return policeCaptionFor("dispatch_suspect_on_foot_headed_west_02") &&
         policeCaptionFor("air_unit_two_dispatch_arrived_on_scene_01") &&
-        policeCaptionFor("dispatch_copy_01") && !policeCaptionFor("generic_shocked_01");
+        policeCaptionFor("dispatch_copy_01") && !policeCaptionFor("generic_shocked_01") &&
+        !policeCaptionFor("air_unit_gen_megaphone_suspect_dont_move_01") &&
+        !policeCaptionFor("officer_down_02");
 }
 
 bool checkEvidence() {
@@ -369,7 +393,44 @@ bool checkTrace() {
         std::string_view(unknown.data()).find("selection=unknown rule=0x00000000 variant=-1") != line.npos;
 }
 
+// 仅读取生成文件的录音表，跳过后面的指纹数组。
+bool checkReference(const char* path) {
+    std::ifstream input(path);
+    if (!input) {
+        std::cerr << "Cannot open " << path << '\n';
+        return false;
+    }
+    std::string line;
+    unsigned count = 0, missing = 0;
+    bool inTable = false;
+    while (std::getline(input, line)) {
+        if (!inTable) {
+            inTable = line.find("constexpr Clip CLIPS[] = {") == 0;
+            continue;
+        }
+        if (line.find("};") == 0 && count) {
+            std::cout << "Police clips: " << count << ", missing captions: " << missing << '\n';
+            return missing == 0;
+        }
+        const auto first = line.find('"');
+        const auto last = line.rfind('"');
+        if (first == std::string::npos || first >= last) break;
+        const auto name = line.substr(first + 1, last - first - 1);
+        const auto caption = policeCaptionFor(name.c_str());
+        if (!caption || !*caption) {
+            std::cerr << "Missing police caption: " << name << '\n';
+            ++missing;
+        }
+        ++count;
+    }
+    std::cerr << "Invalid clip table in " << path << '\n';
+    return false;
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--reference") {
+        return checkReference(argv[2]) ? 0 : 1;
+    }
     if (!checkTrace()) {
         std::cerr << "Police trace verification failed\n";
         return 1;
@@ -388,7 +449,7 @@ int main(int argc, char** argv) {
     bool ok = true;
     for (int i = 1; i < argc; ++i) ok = replay(argv[i]) && ok;
     if (!ok) return 2;
-    if (!checkCapture() || !checkCaptionReasons() || !checkAirUnit() || !checkAmbient() || !checkEvidence() || !checkDispatchVariants() || !checkText()) {
+    if (!checkBudget() || !checkCapture() || !checkCaptionReasons() || !checkAirUnit() || !checkAmbient() || !checkEvidence() || !checkDispatchVariants() || !checkText()) {
         for (const auto& row : logRows) {
             std::puts(row.c_str());
         }

@@ -353,6 +353,13 @@ void checkOptions() {
     const auto dir = fs::absolute("native-check");
     fs::create_directories(dir);
     fs::remove(dir / CONFIG_FILE);
+    fs::remove(dir / "self-radio.cfg");
+    auto fresh = loadSettings(dir);
+    check(fresh.nativeAudio, "native audio on first run");
+    fresh.nativeAudio = false;
+    saveSettings(dir, fresh);
+    check(!loadSettings(dir).nativeAudio, "preserve independent audio on upgrade");
+    fs::remove(dir / CONFIG_FILE);
     std::ofstream(dir / "self-radio.cfg", std::ios::binary)
         << "SelfRadio1\n\"\"\n\"自电台\"\n1 1 1 1 40\n1 1 1\n1 1 1 1 1\n886 1573 1575 ";
     auto options = loadSettings(dir);

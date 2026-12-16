@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+void expireDispatchTasks();
 void installDispatchPlayback(std::uintptr_t gameBase);
 struct DispatchSelection {
     std::uint32_t rule = 0;
