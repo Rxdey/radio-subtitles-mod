@@ -105,8 +105,8 @@ public:
         }
         if (input.step && input.tuned) {
             retryAt_ = 0;
-            order_.step(input.step);
             close();
+            order_.step(input.step);
             failed_ = 0;
         }
         if (!input.tuned || input.paused) {
@@ -195,6 +195,12 @@ private:
         if (mixer_) {
             // 等正在使用旧曲目的混音回调退出，再释放解码器。
             unbindNativeStream(mixer_.get());
+            // 解绑后再取最后一次实际消费的位置，不能把已解码但尚未播放的帧算进去。
+            order_.offsetMs = mixer_->positionMs();
+#ifndef RADIO_PUBLIC_BUILD
+            logError("Native checkpoint track=" + std::to_string(order_.current()) +
+                     " offsetMs=" + std::to_string(order_.offsetMs));
+#endif
             mixer_.reset();
         }
         stream_.reset();

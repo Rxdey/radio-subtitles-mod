@@ -197,6 +197,11 @@ void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
 }
 
 void checkRoute() {
+    NativeDecodeGate gate;
+    check(gate.shouldDecode(true, false, 10) && !gate.shouldDecode(true, false, 800) &&
+        !gate.shouldDecode(true, false, 5000) && gate.shouldDecode(true, true, 5100) &&
+        !gate.shouldDecode(false, true, 5200) && gate.shouldDecode(true, false, 5300),
+        "native decoder must release a stalled stream and resume");
     Fixture f;
     WaveSlots observed{};
     check(readWaveSlots(f.game, f.wave, observed) && observed.left == 1 && observed.right == 2 &&

@@ -358,7 +358,10 @@ WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& set
     const bool tuned = result == WheelResult::Playing && enabled;
     // 离车时只让实际请求音频的车辆消耗歌曲，不显示歌词。走远后恢复虚拟电台时钟。
     const bool exterior = result == WheelResult::Exterior && recent != FALSE;
-    return {tuned, tuned || exterior};
+    static NativeDecodeGate gate;
+    const bool nativeDecode = gate.shouldDecode(tuned && settings.nativeAudio && !paused,
+                                                recent != FALSE, GetTickCount64());
+    return {tuned, settings.nativeAudio ? nativeDecode || exterior : tuned};
 }
 
 }

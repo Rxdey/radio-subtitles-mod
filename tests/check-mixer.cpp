@@ -60,6 +60,7 @@ void checkStream(unsigned rate, unsigned channels) {
         }
         if (tick == 1) check(std::abs(block.left[20]) > .1f, "No signal");
         frames += block.valid;
+        check(stream.positionMs() == static_cast<int>(frames / 48), "checkpoint before producer update");
         const auto position = stream.update(50);
         if (position < 0) break;
         check(position == static_cast<int>(frames / 48), "Clock advanced more than once");

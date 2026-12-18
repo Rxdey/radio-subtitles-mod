@@ -17,6 +17,7 @@ public:
     MixerStream(const Song& song, int offsetMs);
     ~MixerStream();
     int update(int volume);
+    int positionMs() const noexcept;
     bool pull(unsigned tick, MixerBlock& output) noexcept;
 
 private:

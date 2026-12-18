@@ -8,6 +8,19 @@ namespace radio_subtitles::local {
 enum class WheelResult { Waiting, Incompatible, Available, Selected, Playing, Disabled, SwitchAway, Shared, Exterior };
 
 inline constexpr unsigned THRILLBILLY = 0xFD094486;
+// 新选台时先预缓冲。游戏保留车载电台却停止取帧时，让播放线程回到虚拟时钟。
+struct NativeDecodeGate {
+    ULONGLONG warmUntil{};
+    bool shouldDecode(bool tuned, bool recent, ULONGLONG now) {
+        if (!tuned) {
+            warmUntil = 0;
+            return false;
+        }
+        if (!warmUntil) warmUntil = now + 750;
+        return recent || now < warmUntil;
+    }
+};
+
 struct NativeTarget {
     std::uintptr_t manager{};
     std::uintptr_t station{};

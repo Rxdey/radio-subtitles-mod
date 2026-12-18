@@ -100,7 +100,11 @@ int MixerStream::update(int volume) {
         s.written.store(++cursor, std::memory_order_release);
     }
     if (s.source.done() && cursor == s.read.load(std::memory_order_acquire)) return -1;
-    return s.origin + static_cast<int>(s.played.load() * 1000 / MIX_RATE);
+    return positionMs();
+}
+
+int MixerStream::positionMs() const noexcept {
+    return impl_->origin + static_cast<int>(impl_->played.load() * 1000 / MIX_RATE);
 }
 
 bool MixerStream::pull(unsigned tick, MixerBlock& output) noexcept {
