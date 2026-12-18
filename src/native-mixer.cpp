@@ -1,4 +1,5 @@
 #include "native-frame.h"
+#include "../diagnostics/police-audio.h"
 #include "vicehook-api.h"
 
 #include <MinHook.h>
@@ -14,6 +15,9 @@ SRWLOCK gate = SRWLOCK_INIT;
 NativeTarget route{};
 FeedOwner owner{};
 std::uintptr_t gameBase{};
+#ifndef RADIO_PUBLIC_BUILD
+std::atomic<std::uintptr_t> diagnosticBase{};
+#endif
 std::atomic<ULONGLONG> expires{}, lastFrame{};
 std::atomic<unsigned> calls{}, written{}, silent{}, rejected{};
 const wchar_t* statusText = L"等待原生音频初始化";
@@ -22,6 +26,18 @@ constexpr std::uintptr_t FRAME_RVA = 0x34EB0;
 BYTE WINAPI generate(void* wave) {
     const auto result = original(wave);
     const auto now = GetTickCount64();
+#ifndef RADIO_PUBLIC_BUILD
+    // 只读观察原始混音帧，必须早于自电台可能进行的 PCM 替换。
+    if (result && police_audio::observingMix(now)) {
+        WaveSlots slots{};
+        const auto address = reinterpret_cast<std::uintptr_t>(wave);
+        if (readWaveSlots(diagnosticBase.load(), address, slots)) {
+            police_audio::observeFrame(address, slots.sound, slots.left, slots.data + slots.left * MIX_FRAMES, now);
+            if (slots.channels == 2)
+                police_audio::observeFrame(address, slots.sound, slots.right, slots.data + slots.right * MIX_FRAMES, now);
+        }
+    }
+#endif
     const auto deadline = expires.load(std::memory_order_relaxed);
     if (!result || !deadline || now >= deadline || !TryAcquireSRWLockShared(&gate))
         return result;
@@ -60,6 +76,9 @@ bool install(std::uintptr_t game) {
         return false;
     }
     // 只有已驻留并初始化 MinHook 的轮盘模块可以安装回调。
+#ifndef RADIO_PUBLIC_BUILD
+    diagnosticBase.store(game);
+#endif
     auto* entry = reinterpret_cast<void*>(game + FRAME_RVA);
     auto code = MH_CreateHook(entry, reinterpret_cast<void*>(generate), reinterpret_cast<void**>(&original));
     if (code == MH_OK) code = MH_EnableHook(entry);

@@ -1,5 +1,6 @@
 #include "dispatch-playback.h"
 #include "police-trace.h"
+#include "police-audio.h"
 
 #include "police-radio-events.h"
 #include "police-runtime.h"
@@ -168,6 +169,9 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
     logUnstarted(expired, "expired", now);
     // 已创建但没有启动的任务也保留记录，和字幕层的过滤分开统计。
     if (police_runtime::diagnostics()) {
+#ifndef RADIO_PUBLIC_BUILD
+        if (std::string_view(result) == "bound") police_audio::beginDispatch(lineId, now);
+#endif
         char message[240]{};
         std::snprintf(message, sizeof(message),
             "[PoliceTask] tick=%llu line=%llu textHash=0x%016llX task=%016llX result=%s",

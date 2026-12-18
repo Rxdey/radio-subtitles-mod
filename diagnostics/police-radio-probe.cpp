@@ -2,6 +2,7 @@
 #include "police-runtime.h"
 #include "police-radio-events.h"
 #include "police-capture.h"
+#include "police-audio.h"
 #include "police-match.h"
 #include "police-sample-budget.h"
 #include "police-voice-index.h"
@@ -56,13 +57,7 @@ struct Fingerprint {
 
 // 布局来自 Larp 的 XApu 命令定义。只复制到音频包指针为止。
 #pragma pack(push, 1)
-struct CommandId {
-    std::uint32_t kind;
-    std::uint32_t stream;
-    std::uint32_t sequence;
-    std::uint32_t options;
-    std::uint64_t context;
-};
+using police_audio::CommandId;
 
 struct ProcessPacket {
     CommandId id;
@@ -222,6 +217,9 @@ HRESULT WINAPI observeEnqueue(void* connection, const CommandId* command, std::u
 
     const bool capturing = generation && generation == captureGeneration.load(std::memory_order_relaxed);
     bool inReference = false;
+#ifndef RADIO_PUBLIC_BUILD
+    bool tracked = false;
+#endif
     if (id.kind == ACTIVATE_VOICE || id.kind == DEACTIVATE_VOICE || id.kind == RESET_VOICE) {
         const std::lock_guard lock(matchMutex);
         clipMatches.reset(connection, id.stream);
@@ -242,6 +240,10 @@ HRESULT WINAPI observeEnqueue(void* connection, const CommandId* command, std::u
                     matchedClips.fetch_add(1, std::memory_order_relaxed);
                 }
                 if (!police_runtime::diagnostics()) return status;
+#ifndef RADIO_PUBLIC_BUILD
+                police_audio::queued(connection, id, hash, sequence, now);
+                tracked = true;
+#endif
                 const auto resource = police_runtime::lookupVoiceBank(clip.bank);
                 const auto duration = static_cast<unsigned>(static_cast<std::uint64_t>(clip.samples) * 1000 / clip.rate);
                 char message[640]{};
@@ -257,7 +259,12 @@ HRESULT WINAPI observeEnqueue(void* connection, const CommandId* command, std::u
         }
     }
 
-    if (police_runtime::diagnostics()) collectVoiceSample(connection, id, hash, inReference);
+    if (police_runtime::diagnostics()) {
+#ifndef RADIO_PUBLIC_BUILD
+        if (hash && !tracked) police_audio::queued(connection, id, hash, 0, GetTickCount64());
+#endif
+        collectVoiceSample(connection, id, hash, inReference);
+    }
     return status;
 }
 
@@ -298,6 +305,9 @@ DWORD WINAPI captureControl(void*) {
         } else if (now >= expiresAt && captureGeneration.exchange(0, std::memory_order_relaxed)) {
             reportCapture();
         }
+#ifndef RADIO_PUBLIC_BUILD
+        police_audio::flush(now);
+#endif
         expireDispatchTasks();
         radio_subtitles::flushPoliceCapture(now, captureGeneration.load(std::memory_order_relaxed) != 0);
         if (now >= nextSummary) {
@@ -415,8 +425,14 @@ extern "C" __declspec(dllexport) void WINAPI configurePoliceRadioV1(police_runti
     police_runtime::mode.store(police_runtime::allowedMode(next));
     if (!police_runtime::diagnostics()) {
         captureGeneration.store(0);
+#ifndef RADIO_PUBLIC_BUILD
+        police_audio::reset();
+#endif
         return;
     }
+#ifndef RADIO_PUBLIC_BUILD
+    if (originalEnqueue.load()) police_audio::install(reinterpret_cast<std::uintptr_t>(getGameBase()));
+#endif
     // 普通玩家不会启动采样线程，只有显式启用诊断时才需要它。
     if (!workerStarted) {
         const HANDLE control = CreateThread(nullptr, 0, captureControl, nullptr, 0, nullptr);

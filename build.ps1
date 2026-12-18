@@ -32,7 +32,7 @@ if (!(Test-Path -LiteralPath $PoliceKit -PathType Leaf)) {
 }
 & node "$policeDir/make-police-replies.mjs" $reference $PoliceKit (Join-Path $buildDir 'police-replies.tsv')
 if ($LASTEXITCODE) { throw 'Police reply generation failed.' }
-$policeSources = @('police-radio-probe','police-capture','dispatch-text-probe','dispatch-playback') |
+$policeSources = @('police-radio-probe','police-audio','police-capture','dispatch-text-probe','dispatch-playback') |
     ForEach-Object { Join-Path $policeDir "$_.cpp" }
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
@@ -288,6 +288,14 @@ try {
         if ($LASTEXITCODE) { throw 'Mixer verification build failed.' }
         & .\check-mixer.exe
         if ($LASTEXITCODE) { throw 'Mixer verification failed.' }
+        & cl.exe @common "/I$sourceDir" "/I$policeDir" "$PSScriptRoot/tests/check-police-audio.cpp" "$policeDir/police-audio.cpp" /Fe:check-police-audio.exe
+        if ($LASTEXITCODE) { throw 'Police audio diagnostic test build failed.' }
+        & .\check-police-audio.exe
+        if ($LASTEXITCODE) { throw 'Police audio diagnostic verification failed.' }
+        & .\check-police-audio.exe --unsupported
+        if ($LASTEXITCODE) { throw 'Police audio fallback verification failed.' }
+        & node "$policeDir/review-police-trace.mjs"
+        if ($LASTEXITCODE) { throw 'Police trace analysis verification failed.' }
         & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-native.cpp" station-wheel.obj radio-logo.obj radio-settings.obj hotkeys.obj native-frame.obj mixer-stream.obj local-audio.obj self-radio.obj stb_vorbis.obj @localLibs /Fe:check-native.exe
         if ($LASTEXITCODE) { throw 'Native audio verification build failed.' }
         & .\check-native.exe

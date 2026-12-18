@@ -1,0 +1,217 @@
+#include "police-audio.h"
+#ifndef RADIO_PUBLIC_BUILD
+#include "police-runtime.h"
+#include "police-trace.h"
+#include "vicehook-api.h"
+
+#include <atomic>
+#include <cstdio>
+#include <mutex>
+
+namespace police_audio {
+namespace {
+using Dequeue = HRESULT(WINAPI*)(void*, Result*);
+std::atomic<Dequeue> original{};
+std::atomic<bool> installed{};
+std::atomic<ULONGLONG> mixUntil{}, candidateUntil{}, pendingUntil{};
+std::atomic<unsigned> drops{}, faults{};
+std::mutex gate;
+Window window;
+std::array<Observation, 48> pool{};
+struct Index { unsigned first; Observation* record; };
+std::array<Index, 1024> signatures{};
+unsigned scans{};
+
+Index& bucket(unsigned first) { return signatures[(first * 2654435761u) >> 22]; }
+
+bool copyResult(Result& dest, const Result* source) {
+    __try {
+        std::memcpy(&dest, source, sizeof(dest));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faults;
+        return false;
+    }
+}
+
+Signature safeMeasure(const Result& result) {
+    __try {
+        return measure(result);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faults;
+        return {};
+    }
+}
+
+void recordResult(void* connection, const Result& result, ULONGLONG now) {
+    const std::unique_lock lock(gate, std::try_to_lock);
+    if (!lock) { ++drops; return; }
+    for (auto& entry : pool) {
+        if (!entry.accepts(reinterpret_cast<std::uintptr_t>(connection), result.id) ||
+            now - entry.queued >= OBSERVATION_MS) continue;
+        entry.decoded = now;
+        entry.output = reinterpret_cast<std::uintptr_t>(result.output);
+        entry.frames = result.frames;
+        entry.bytes = result.bytes;
+        entry.error = result.error;
+        entry.signal = safeMeasure(result);
+        entry.scans = scans;
+        if (entry.signal.hash) {
+            auto& index = bucket(entry.signal.first);
+            if (index.record && index.record != &entry) ++drops;
+            index = {entry.signal.first, &entry};
+            mixUntil = now + OBSERVATION_MS;
+        }
+        break;
+    }
+}
+
+HRESULT WINAPI dequeue(void* connection, Result* output) {
+    const auto status = original.load(std::memory_order_acquire)(connection, output);
+    if (status != S_OK || !output || !police_runtime::diagnostics()) return status;
+    const auto now = GetTickCount64();
+    if (now >= pendingUntil.load(std::memory_order_relaxed)) return status;
+    Result result{};
+    if (copyResult(result, output) && result.id.kind == 3)
+        recordResult(connection, result, now);
+    return status;
+}
+
+// 混音槽可能被复用。要求同一短窗口内连续 16 个浮点样本完全相同，不单凭地址判定。
+void scan(std::uintptr_t wave, unsigned sound, unsigned slot, const float* pcm, ULONGLONG now) {
+    __try {
+        for (unsigned i = 0; i + SIGNATURE_SIZE <= 256; ++i) {
+            const auto first = std::bit_cast<unsigned>(pcm[i]);
+            auto& index = bucket(first);
+            if (!index.record || index.first != first) continue;
+            auto& entry = *index.record;
+            if (now < entry.decoded || now - entry.queued >= OBSERVATION_MS ||
+                fingerprint(pcm + i, 1) != entry.signal.hash) continue;
+            entry.mixed = now;
+            entry.wave = wave;
+            entry.sound = sound;
+            entry.slot = slot;
+            entry.scans = scans - entry.scans;
+            index = {};
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faults;
+    }
+}
+
+void report(const Observation& e) {
+    char msg[560]{};
+    std::snprintf(msg, sizeof(msg),
+        "[PoliceAudio] source=%s officer=%llu nearbyLine=%llu queued=%llu decoded=%llu slotMatch=%llu "
+        "decoder=%u packetSeq=%u context=%016llX hash=%016llX buffer=%016llX hr=%08lX "
+        "frames=%u bytes=%u peak=%.6f signature=%d scans=%u wave=%016llX sound=%u slot=%u",
+        e.officer ? "officer" : "candidate", e.officer, e.line, e.queued, e.decoded, e.mixed,
+        e.id.stream, e.id.sequence, police_runtime::traceToken(e.id.context), e.packet,
+        police_runtime::traceToken(e.output), static_cast<unsigned long>(e.error), e.frames, e.bytes,
+        e.signal.peak, int(e.signal.hash != 0), e.scans, police_runtime::traceToken(e.wave), e.sound, e.slot);
+    logLine(msg);
+}
+
+bool attach(std::uintptr_t game) {
+    // 只使用已核对版本的游戏导入桩，不依赖启动器模块名或内部地址。
+    constexpr std::array<BYTE, 6> expected{0xff, 0x25, 0x22, 0x40, 0x85, 0};
+    std::array<BYTE, 6> actual{};
+    auto* slot = reinterpret_cast<void* volatile*>(game + 0x06794148);
+    auto* address = const_cast<void**>(slot);
+    void* target{};
+    MEMORY_BASIC_INFORMATION info{};
+    if (!game || getGameVersion() != 1794606036 ||
+        !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(game + 0x05f40120),
+                           actual.data(), actual.size(), nullptr) || actual != expected ||
+        !ReadProcessMemory(GetCurrentProcess(), address, &target, sizeof(target), nullptr) ||
+        !target || !VirtualQuery(target, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+        (info.Protect & PAGE_GUARD) ||
+        !(info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+        return false;
+    DWORD old{}, unused{};
+    if (!VirtualProtect(address, sizeof(target), PAGE_READWRITE, &old)) return false;
+    original.store(reinterpret_cast<Dequeue>(target), std::memory_order_release);
+    const auto previous = InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(dequeue), target);
+    if (!VirtualProtect(address, sizeof(target), old, &unused))
+        logLine("[PoliceAudio] Failed to restore import protection.");
+    return previous == target;
+}
+}
+
+void install(std::uintptr_t game) {
+    static const bool ready = attach(game);
+    installed = ready;
+    logLine(ready ? "[PoliceAudio] XApu result diagnostics ready." :
+                    "[PoliceAudio] XApu result diagnostics unavailable. Subtitles unchanged.");
+}
+
+void reset() {
+    const std::lock_guard lock(gate);
+    signatures.fill({});
+    pool.fill({});
+    window = {};
+    pendingUntil = candidateUntil = mixUntil = 0;
+}
+
+void beginDispatch(std::uint64_t line, ULONGLONG now) {
+    if (!installed || !line || !police_runtime::diagnostics()) return;
+    const std::unique_lock lock(gate, std::try_to_lock);
+    if (!lock) { ++drops; return; }
+    window = {line, now};
+    candidateUntil = now + 1200;
+}
+
+void queued(void* connection, const CommandId& id, std::uint64_t packet, std::uint64_t officer, ULONGLONG now) {
+    if (!installed || (!officer && now >= candidateUntil) || !police_runtime::diagnostics()) return;
+    const std::unique_lock lock(gate, std::try_to_lock);
+    if (!lock) { ++drops; return; }
+    const auto handle = reinterpret_cast<std::uintptr_t>(connection);
+    if (!officer && !window.reserve(handle, id.stream, now)) return;
+    for (auto& entry : pool) {
+        if (entry.connection) continue;
+        pendingUntil = now + OBSERVATION_MS;
+        entry = {handle, id, officer, officer ? 0 : window.line, packet, now};
+        return;
+    }
+    ++drops;
+}
+
+bool observingMix(ULONGLONG now) {
+    return police_runtime::diagnostics() && now < mixUntil.load(std::memory_order_relaxed);
+}
+
+void observeFrame(std::uintptr_t wave, unsigned sound, unsigned slot, const float* pcm, ULONGLONG now) {
+    const std::unique_lock lock(gate, std::try_to_lock);
+    if (!lock) { ++drops; return; }
+    ++scans;
+    scan(wave, sound, slot, pcm, now);
+}
+
+void flush(ULONGLONG now) {
+    // 只在诊断控制线程写日志。收集期间不阻塞音频线程。
+    std::array<Observation, 48> done{};
+    unsigned count = 0;
+    {
+        const std::lock_guard lock(gate);
+        for (auto& entry : pool) {
+            if (!entry.connection || now < entry.queued + OBSERVATION_MS) continue;
+            auto& index = bucket(entry.signal.first);
+            if (index.record == &entry) index = {};
+            if (entry.decoded && !entry.mixed) entry.scans = scans - entry.scans;
+            done[count++] = entry;
+            entry = {};
+        }
+    }
+    for (unsigned i = 0; i < count; ++i) report(done[i]);
+    static ULONGLONG next{};
+    if (now < next) return;
+    next = now + 30000;
+    const auto missed = drops.exchange(0), failed = faults.exchange(0);
+    if (missed || failed) {
+        char msg[128]{};
+        std::snprintf(msg, sizeof(msg), "[PoliceAudio] tick=%llu drops=%u faults=%u", now, missed, failed);
+        logLine(msg);
+    }
+}
+}
+#endif

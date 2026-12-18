@@ -22,10 +22,11 @@ function readRules(path) {
 async function review(lines, rules) {
     const playback = [], audio = [], built = [], tasks = [], retired = [];
     const results = new Map();
+    const samples = [];
     let session = 0;
     const pendingText = [];
     for await (const line of lines) {
-        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task|Unstarted)\] (.*)/);
+        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task|Unstarted|Audio)\] (.*)/);
         if (!record) continue;
         const [, channel, body] = record;
         if (body.startsWith("Voice task observers:")) {
@@ -37,6 +38,12 @@ async function review(lines, rules) {
             continue;
         }
         const fields = Object.fromEntries(Array.from(body.matchAll(/(\w+)=(\S+)/g), m => [m[1], m[2]]));
+        if (channel === "Audio" && fields.queued) {
+            const queued = Number(fields.queued), decoded = Number(fields.decoded), mixed = Number(fields.slotMatch);
+            samples.push({ ...fields, session, decodeMs: decoded ? decoded - queued : null,
+                slotMs: mixed ? mixed - queued : null });
+            continue;
+        }
         if (!fields.tick) continue;
         const row = { ...fields, session, tick: Number(fields.tick) };
         if (channel === "Unstarted") retired.push(row);
@@ -103,7 +110,19 @@ async function review(lines, rules) {
         nearby: audio.filter(row => row.candidates.length).length,
         tokenOverlap: audio.filter(row => row.candidates.some(c => c.sharedTokens.length)).length
     };
-    return { summary, built, tasks, playback, audio, unstarted };
+    // 调度窗口只是候选。即使混音槽匹配也不说明该任务最终可听。
+    if (samples.length) {
+        for (const source of ["officer", "candidate"]) {
+            const group = samples.filter(sample => sample.source === source);
+            const signatures = group.filter(sample => sample.signature === "1");
+            summary[source + "Samples"] = {
+                queued: group.length, dequeued: group.filter(sample => sample.decodeMs !== null).length,
+                signatures: signatures.length, unobserved: signatures.filter(sample => sample.scans === "0").length,
+                slotMatches: signatures.filter(sample => sample.slotMs !== null).length
+            };
+        }
+    }
+    return { summary, built, tasks, playback, audio, unstarted, samples };
 }
 
 async function check() {
@@ -131,6 +150,15 @@ async function check() {
     assert.deepEqual(report.playback[0].results, ["caption-active"]);
     assert.equal(report.audio[0].nextDispatch.delayMs, 90);
     assert.equal(report.unstarted[0].lastState, "2");
+    const test = await review([
+        "[PoliceAudio] source=officer officer=1 queued=101 decoded=120 slotMatch=167 signature=1 scans=6",
+        "[PoliceAudio] source=candidate nearbyLine=2 queued=111 decoded=122 slotMatch=0 signature=1 scans=0",
+        "[PoliceAudio] source=candidate nearbyLine=2 queued=112 decoded=0 slotMatch=0 signature=0 scans=0"
+    ], new Map());
+    assert.equal(test.samples[0].slotMs, 66);
+    assert.equal(test.samples[2].decodeMs, null);
+    assert.equal(test.summary.officerSamples.slotMatches, 1);
+    assert.equal(test.summary.candidateSamples.unobserved, 1);
 }
 
 const [log, grammar, output] = process.argv.slice(2);

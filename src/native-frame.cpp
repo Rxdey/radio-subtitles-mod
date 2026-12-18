@@ -50,25 +50,16 @@ bool inWavePool(std::uintptr_t game, std::uintptr_t wave) noexcept {
 FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
                        std::uintptr_t wave, AudioFeed stream, ULONGLONG now) noexcept {
     if (field<WORD>(wave + 0x34) != t.sound) return FrameResult::Other;
-    if (!inWavePool(game, wave) || !ownsSound(game, t, now)) return FrameResult::Rejected;
+    if (!ownsSound(game, t, now)) return FrameResult::Rejected;
     const auto clock = field<std::uintptr_t>(game + 0xA924088);
-    const auto mixer = field<std::uintptr_t>(game + 0xA923120);
-    if (!clock || !mixer) return FrameResult::Rejected;
-    // 游戏分配每槽 256 个浮点数，+0x20 是真实槽数，+0x28 是通道首地址。
-    const auto capacity = field<unsigned>(mixer + 0x20);
-    const auto buffer = field<std::uintptr_t>(mixer + 0x28);
-    const auto channels = field<WORD>(wave + 0x78);
-    if (!buffer || buffer % 16 || !capacity || capacity > 0xffff ||
-        (channels != 1 && channels != 2)) return FrameResult::Rejected;
-    const auto left = field<WORD>(wave + 8);
-    const auto right = channels == 1 ? left : field<WORD>(wave + 10);
-    if (left >= capacity || right >= capacity || (channels == 2 && left == right))
-        return FrameResult::Rejected;
-    auto* pcm = reinterpret_cast<float*>(buffer);
+    WaveSlots slots{};
+    if (!clock || !readWaveSlots(game, wave, slots)) return FrameResult::Rejected;
+    auto* pcm = slots.data;
+    const auto left = slots.left, right = slots.right;
     MixerBlock block{};
     const auto tick = field<unsigned>(clock + 0x1548);
     const bool ready = stream.pull(tick, block);
-    if (channels == 1) {
+    if (slots.channels == 1) {
         for (unsigned i = 0; i < MIX_FRAMES; ++i)
             block.left[i] = (block.left[i] + block.right[i]) * .5f;
     } else {
@@ -78,6 +69,29 @@ FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
     return ready ? FrameResult::Written : FrameResult::Silence;
 }
 
+}
+
+bool readWaveSlots(std::uintptr_t game, std::uintptr_t wave, WaveSlots& slots) noexcept {
+    __try {
+        if (!inWavePool(game, wave)) return false;
+        const auto mixer = field<std::uintptr_t>(game + 0xA923120);
+        if (!mixer) return false;
+        // 游戏分配每槽 256 个浮点数，+0x20 是真实槽数，+0x28 是通道首地址。
+        const auto capacity = field<unsigned>(mixer + 0x20);
+        const auto buffer = field<std::uintptr_t>(mixer + 0x28);
+        const auto channels = field<WORD>(wave + 0x78);
+        if (!buffer || buffer % 16 || !capacity || capacity > 0xffff ||
+            (channels != 1 && channels != 2)) return false;
+        const auto left = field<WORD>(wave + 8);
+        const auto right = channels == 1 ? left : field<WORD>(wave + 10);
+        if (left >= capacity || right >= capacity || (channels == 2 && left == right))
+            return false;
+        slots = {reinterpret_cast<float*>(buffer), field<WORD>(wave + 0x34), left, right, channels};
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
 }
 
 FrameResult mixNativeFrame(std::uintptr_t game, const NativeTarget& target,

@@ -160,6 +160,10 @@ void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
 
 void checkRoute() {
     Fixture f;
+    WaveSlots observed{};
+    check(readWaveSlots(f.game, f.wave, observed) && observed.left == 1 && observed.right == 2 &&
+          observed.sound == 41 && observed.data == f.samples.data() && f.unchanged(), "read-only mixer observation");
+    check(!readWaveSlots(f.game, f.wave + 1, observed), "invalid waveform rejected");
     const auto tpl = f.original[1];
     for (unsigned off : {0u, 0x18u, 0x190u, 0x268u}) put(tpl + off, tpl + (off ? off + 8 : 0));
     put(tpl + 0x808, 0xA7E557A1u);
