@@ -24,17 +24,18 @@
 
 1. 在启动器中打开 **Mods → Open folder**，确认打开的是 `vodka.exe` 旁的 `mods`。如果已经能运行 ViceHook 模组，直接跳到第 3 步。
 2. 准备兼容的 [ViceHook](https://github.com/ACDevkit/vicehook/releases) 加载器和主库
-3. **只复制下方四个插件文件**，保持目录结构。不要把 Larp 整合包里的 `bin` 或 `mods/ViceHook.dll` 覆盖到 Vodka。
+3. **只复制下方列出的插件文件**，保持目录结构。不要把 Larp 整合包里的 `bin` 或 `mods/ViceHook.dll` 覆盖到 Vodka。
 4. 返回启动器，确认原生模组已启用。避免在额外模组目录里再放一份相同的插件。
 
 ### 插件文件与升级
 
-以下路径均相对于启动器根目录。升级时退出游戏，覆盖这四个文件，保留原有配置和歌曲索引。
+以下路径均相对于启动器根目录。升级时退出游戏，覆盖下列文件，保留原有配置和歌曲索引。
 
 ```text
 mods/
 ├── radio-subtitles.asi
 ├── radio-subtitles.tsv
+├── police-replies.tsv
 ├── radio-subtitles-licenses.txt
 └── self-radio/
     └── default-logo.png
@@ -99,9 +100,10 @@ QQ 音乐等
 默认开启。按 **Ctrl+Alt+7 → 字幕显示 → 警用无线电（实验）** 即可关闭，不影响音乐或其他字幕。
 
 最多保留最近三条。非通缉时默认弱化显示最近一条调度，也可在「非通缉调度」中选择隐藏或正常显示。
-游戏中，听不见的和非当前区域通缉事件好像是在持续触发警用无线电播报事件，暂时没有发现怎么区分，仅在非通缉状态下弱化显示。
 
-**目前仍有漏报、漏译及身份误判。** 插件目前无法可靠区分当前案件与其他警情(已覆盖绝大部分)，也无法确认每条播报最终是否可听。警号和回复尚不能完整逐字还原。
+警员和空警回复优先使用 `police-replies.tsv` 中的中文译文，部分包含警号。未找到对应译文或字幕表不可用时，方括号里的文字是事件摘要。旧版安装包若没有此表，仍按原版插件的方式显示摘要。
+
+**目前仍有漏报、漏译及身份误判。** 插件无法可靠区分当前案件与其他警情，也无法确认每条播报最终是否可听。录音转写、警号和翻译可能有误。
 
 ## 常见问题
 
@@ -166,6 +168,7 @@ NextTrack=Ctrl+Alt+Right
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | [Vodka](https://github.com/skuza-oss/vodka) · [LarpCity](https://github.com/larpcity/larp) · [ViceHook SDK](https://github.com/ACDevkit/vicehook/blob/larp-support/README.md#writing-plugins) | 运行环境、插件加载和游戏接口                                                    |
 | [Veyra LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus/releases/tag/localizationplus-db-2026.12.7)                                                                      | 原版 Radio 和 Music 字幕数据及节目元信息                                        |
+| [LocalizationPlus 翻译社区](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations) | 警用回复中文译文经筛选、重排，贡献者享有权利的部分按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 共享，第三方原始内容除外 |
 | [SixNG](https://github.com/holdmysocks/SixNG)                                                                                                                                                 | 游戏音频索引与资源核对                                                          |
 | [Our Radio v0.2.0](https://github.com/Salutatorian/our-radio/tree/v0.2.0)                                                                                                                     | 自电台轮盘布局参考                                                              |
 | [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) · [VI-Patch](https://github.com/ZiZc3/VI-Patch)                                                                        | 新增电台、图标纹理和原生混音方案参考                                            |

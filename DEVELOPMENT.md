@@ -15,6 +15,14 @@ LocalizationPlus-Database-Music-2026.12.7/GameSub/music/subtitles.zh-Hans.sqlite
 
 数据包放在其他位置时，可用 `-SubtitleDb` 和 `-MusicDb` 指定对应的 SQLite 文件。构建只读查询这两个库和各自目录下可选的 `tracks.sqlite`，将字幕与可用的歌名、演唱者、节目名和集数合并到 `build/radio-subtitles.tsv`。仓库里的 `data/spoken-track-map.tsv` 只存音轨映射和节目类型。
 
+## 警员与空警回复
+
+下载 [LocalizationPlus 警用无线电工作表](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/raw/refs/heads/main/worksheets/translation-kit.police_unified.zip)，将 ZIP 原样放到 `build/veyra-sample/translation-kit.police_unified.zip`，或通过 `-PoliceKit` 指定 ZIP 路径。构建使用 Node.js 和 Windows 自带的 `tar.exe` 流式读取工作表，只输出匹配的中文译文到 `build/police-replies.tsv`。
+
+生成器用 `audio_<bank>_<stream>` 关联录音，要求唯一匹配、字幕从零开始，且结束时间与采样时长相差不超过 1 毫秒。重复、缺失、时长异常或标为 `Central/heli dispatch` 的条目保留摘要。运行时按相同编号和时长查表，角色仍由原有规则判定。更换旧版插件后需完整重启游戏，让驻留的音频模块加载新版事件接口。
+
+译文来自 [LocalizationPlus 社区](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/blob/main/LICENSE-TRANSLATIONS.md)。分发时请保留表头的署名和 CC BY-SA 4.0 声明，第三方原始内容不在该许可范围内。
+
 ## 编译和打包
 
 首次编译还需 Node.js 和 [SixNG](https://github.com/holdmysocks/SixNG)（本地使用 v0.48.0）生成警用录音指纹。将 `sixng.exe` 加入 PATH，在项目根目录执行以下命令。用实际路径替换示例，`$game` 是包含 `audio.rpf` 的目录，`$work` 是索引工作目录。已有对应版本的 v3 音频索引时可跳过 SixNG 命令。
@@ -35,6 +43,18 @@ sixng.exe audio audio --game $game --work $work --limit 1
 **GitHub 发行包禁用警用采样和原生音源诊断。** 旧配置中的诊断开关不会生效，警用字幕仍可正常使用。
 
 开发者可省略 `-ViceHookRoot` 单独构建开发版。开发版默认不录制警用诊断样本。临时排查时，在 `[Diagnostics]` 下设置 `PoliceCapture=true` 并重载配置，保持字幕总开关和警用字幕开启。通缉自动采样包含前约 10 秒和结束后约 12 秒的指纹，也可以按 Ctrl+Shift+F4 手动采样 120 秒。详细日志写入 `mods/ViceHook.log`，可能占用较多空间，排查后请关闭。
+
+### 解码与混音观察
+
+仅开发版开启 `PoliceCapture` 后自动运行。升级时完整重启游戏。无需按采样键。插件对照游戏的 XApu 指令与返回结果，导入不兼容时跳过增强采样。混音观察复用自电台原生混音回调，需要已启用自电台并使用游戏原生输出。无需切到自电台。
+
+- 开发版在普通调度任务的更新回调里读取语音实例。`[PoliceVoice]` 用 `line + task + bound` 在本次会话中关联任务。`outer` 为任务返回值，`state` 为实例内部状态，`owner` 和 `extra` 是关联对象的匿名标记。只记录变化，未回调的中间状态可能缺失。
+- `ending` 记录结束请求参数 `reason`，仅在 `finished` 时将 `result` 当作实测结束结果。未确认、对象复用、超时或采样丢失不能推断静音。状态和结果的含义仍待实测，字幕触发逻辑保持不变。
+- 日志中 `[PoliceAudio]` 的 `source=officer` 跟踪已命中录音的确认包，包含地面警员和空警。`source=candidate` 在任务开始后的 0、250、650、1250、2000 毫秒分段采集，至 2600 毫秒结束，每段最多 4 条流。最多同时观察 4 条调度。`nearbySeq` 和 `ageMs` 表示参考任务与相对时间，`windows` 大于 1 表示多任务重叠。候选可能属于音乐、路人或其他声音。
+- `queued`、`decoded`、`slotMatch` 分别记录提交后、游戏取回结果、混音槽匹配时的毫秒计数。后两项为 0 表示未观察到。只比较左声道短片段的精确波形指纹，不保存 PCM。重采样、增益变化、采样窗口和槽位复用都会影响结果，不能据此断定是否可听。
+- `signature=1` 且 `scans=0` 表示没有观察到有效混音槽。用 `node diagnostics/review-police-trace.mjs "路径/ViceHook.log"` 分开统计警员与调度候选，排查前请保留本轮日志。
+
+### 翻译回放
 
 诊断期间未识别的调度文本按原文去重写入 `mods/dispatch-missing.tsv`，最多一万条。编辑此文件不会改变游戏译文。完成 `-Check` 构建后，可用 `.\build\check-police.exe 'D:\Games\Larp\mods\ViceHook.log'` 回放日志检查翻译。原生混音排查可在面板中手动开启「原生音源诊断」。
 
