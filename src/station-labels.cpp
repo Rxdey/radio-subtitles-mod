@@ -7,6 +7,7 @@
 #include <Psapi.h>
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 
 namespace radio_subtitles::local {
 namespace {
@@ -189,8 +190,27 @@ WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, c
                                                 : WheelResult::Waiting;
     }
     static VehiclePlayback vehiclePlayback;
-    if (native && enabled && (target.station || vehiclePlayback.previous.station)) {
-        status = vehiclePlayback.follow(manager, status, target, vehicleRadioState(), GetTickCount64());
+    if (native && enabled && (target.station || vehiclePlayback.previous.station ||
+                              status == WheelResult::Available || status == WheelResult::Selected)) {
+        const auto snapshot = vehicleRadioState();
+        [[maybe_unused]] const auto raw = status;
+        status = vehiclePlayback.follow(manager, status, target, snapshot, GetTickCount64());
+#ifndef RADIO_PUBLIC_BUILD
+        // 仅记录变化，不向日志写入实体句柄。
+        static VehicleSnapshot last{};
+        static bool wasVehicleOnly{};
+        if (last.vehicle != snapshot.vehicle || last.index != snapshot.index ||
+            last.stationHash != snapshot.stationHash || wasVehicleOnly != target.vehicleOnly) {
+            char details[192]{};
+            std::snprintf(details, sizeof(details),
+                "Vehicle changed=%d state=%u index=%u station=%08X wheel=%u vehicleOnly=%d sound=%04X voice=%08X",
+                last.vehicle != snapshot.vehicle, unsigned(snapshot.state), snapshot.index, snapshot.stationHash,
+                unsigned(raw), int(target.vehicleOnly), unsigned(target.sound), target.voice);
+            logError(details);
+            last = snapshot;
+            wasVehicleOnly = target.vehicleOnly;
+        }
+#endif
     } else {
         vehiclePlayback = {};
     }

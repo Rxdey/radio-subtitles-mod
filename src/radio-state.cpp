@@ -70,7 +70,7 @@ std::array<std::uint64_t, 2> readPlayerPed() {
     return {result[0], result[1]};
 }
 
-VehicleRadio readVehicleRadio() {
+VehicleSnapshot readVehicleRadio(bool resolveStation) {
     static const bool available = [] {
         const bool supported = nativeExists(PLAYER_PED_ID) && nativeExists(GET_VEHICLE_PED_IS_USING) &&
             nativeExists(GET_VEHICLE_RADIO_STATION_INDEX);
@@ -80,13 +80,13 @@ VehicleRadio readVehicleRadio() {
         return supported;
     }();
     if (!available) {
-        return VehicleRadio::Unknown;
+        return {};
     }
 
     const auto player = readPlayerPed();
     const std::uint64_t* result = nullptr;
     if (!player[0] && !player[1]) {
-        return VehicleRadio::Unknown;
+        return {};
     }
 
     nativeInit(GET_VEHICLE_PED_IS_USING);
@@ -96,13 +96,18 @@ VehicleRadio readVehicleRadio() {
     result = nativeCall();
     const std::array vehicle{result[0], result[1]};
     if (!vehicle[0] && !vehicle[1]) {
-        return VehicleRadio::OnFoot;
+        return {VehicleRadio::OnFoot};
     }
 
     nativeInit(GET_VEHICLE_RADIO_STATION_INDEX);
     nativePush64(vehicle[0]);
     nativePush64(vehicle[1]);
-    return static_cast<std::uint32_t>(nativeCall()[0]) == RADIO_OFF_INDEX ? VehicleRadio::Off : VehicleRadio::On;
+    const auto index = static_cast<std::uint32_t>(nativeCall()[0]);
+    if (index == RADIO_OFF_INDEX) return {VehicleRadio::Off, vehicle};
+    if (index > RADIO_OFF_INDEX) return {};
+    const auto hash = resolveStation && nativeExists(GET_RADIO_STATION_NAME)
+        ? readNative(GET_RADIO_STATION_NAME, index) : 0u;
+    return {VehicleRadio::On, vehicle, index, hash};
 }
 
 std::uint32_t readStationHash() {
@@ -113,7 +118,7 @@ std::uint32_t readStationHash() {
 
     const auto stationHash = readNative(GET_RADIO_STATION_NAME, stationIndex);
     // 轮盘关台后全局接口可能仍指向上一台；媒体播放器独立于车载电台。
-    if (stationHash && stationHash != MEDIA_PLAYER_STATION && readVehicleRadio() == VehicleRadio::Off) {
+    if (stationHash && stationHash != MEDIA_PLAYER_STATION && readVehicleRadio(false).state == VehicleRadio::Off) {
         return 0;
     }
     return stationHash;
@@ -207,7 +212,7 @@ bool hasNonGameplayDirector(std::uintptr_t base) {
 
 }
 
-VehicleRadio vehicleRadioState() { return readVehicleRadio(); }
+VehicleSnapshot vehicleRadioState() { return readVehicleRadio(true); }
 
 bool canReadRadio() {
     if (getGameVersion() != SUPPORTED_GAME_VERSION) {

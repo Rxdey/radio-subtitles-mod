@@ -16,15 +16,17 @@ struct NativeTarget {
     unsigned voice{};
     bool exterior{};
     ULONGLONG vehicleUntil{};
+    bool vehicleOnly{};
 };
 
-// 仅脚本线程使用，必须先在车内确认过本插件的独占音源。
+// 仅脚本线程使用。车内可根据车辆电台重新确认音源，车外只能沿用之前的独占音源。
 struct VehiclePlayback {
     NativeTarget previous{};
+    VehicleSnapshot lastVehicle{};
     ULONGLONG lastInCar{};
     bool outside{};
     WheelResult follow(std::uintptr_t manager, WheelResult status, NativeTarget& target,
-                       VehicleRadio vehicle, ULONGLONG now);
+                       const VehicleSnapshot& snapshot, ULONGLONG now);
 };
 WheelResult syncClub(std::uintptr_t manager, bool enable);
 

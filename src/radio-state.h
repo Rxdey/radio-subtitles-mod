@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -16,7 +17,13 @@ struct RadioSnapshot {
 };
 
 enum class VehicleRadio { Unknown, OnFoot, Off, On };
-VehicleRadio vehicleRadioState();
+struct VehicleSnapshot {
+    VehicleRadio state = VehicleRadio::Unknown;
+    std::array<std::uint64_t, 2> vehicle{};
+    std::uint32_t index = 0xff;
+    std::uint32_t stationHash{};
+};
+VehicleSnapshot vehicleRadioState();
 bool canReadRadio();
 bool isLocalPlayerWanted();
 bool playbackPaused(std::uintptr_t gameBase, const char* viewReason);

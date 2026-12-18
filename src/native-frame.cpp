@@ -10,7 +10,7 @@ template<class T> T field(std::uintptr_t address) noexcept {
 }
 
 bool ownsSound(std::uintptr_t game, const NativeTarget& t, ULONGLONG now) noexcept {
-    if (!t.manager || !t.station || !t.asset || t.sound > 0xcc || (!t.exterior && t.voice == UINT32_MAX) ||
+    if (!t.manager || !t.station || !t.asset || t.sound > 0xcc || (t.vehicleOnly ? now >= t.vehicleUntil : (!t.exterior && t.voice == UINT32_MAX)) ||
         field<std::uintptr_t>(game + 0xAB5CDF8) != t.manager ||
         field<std::uintptr_t>(t.station + 0x360) != t.asset ||
         field<unsigned>(t.asset + 8) != STATION_ID || field<unsigned>(t.station + 0x61c) != t.voice ||

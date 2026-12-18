@@ -102,7 +102,7 @@ void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
     VehiclePlayback car;
     auto poll = [&](VehicleRadio vehicle, ULONGLONG now) {
         const auto result = f.sync();
-        return car.follow(f.manager, result, f.target, vehicle, now);
+        return car.follow(f.manager, result, f.target, {vehicle}, now);
     };
     auto enter = [&] {
         put(f.manager + 0xf60, clone);
@@ -156,6 +156,44 @@ void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
     put(clone + 0x61c, 3u);
     check(poll(VehicleRadio::On, 61000) == WheelResult::Playing && !f.target.exterior &&
         frame() == FrameResult::Written, "return to car");
+
+    radio_subtitles::VehicleSnapshot ride{VehicleRadio::On, {10, 11}, 22, STATION_ID};
+    auto onboard = [&](ULONGLONG now) {
+        const auto status = f.sync();
+        return car.follow(f.manager, status, f.target, ride, now);
+    };
+    check(onboard(62000) == WheelResult::Playing, "driver");
+    put(f.manager + 0xf60, std::uintptr_t{});
+    put(clone + 0x61c, UINT32_MAX);
+    check(onboard(66000) == WheelResult::Playing && f.target.vehicleOnly &&
+        betweenPolls(66100) == FrameResult::Written, "passenger after driver voice released");
+    check(betweenPolls(66400) == FrameResult::Rejected, "stale passenger lease");
+    car = {};
+    check(onboard(67000) == WheelResult::Playing && f.target.vehicleOnly, "passenger reacquire");
+    put(f.manager + 0xf60, clone);
+    check(onboard(68000) == WheelResult::Playing && betweenPolls(68050) == FrameResult::Written,
+        "passenger without player voice");
+    put(f.manager + 0xf60, f.other);
+    check(onboard(68100) == WheelResult::Available && !f.target.station, "foreign player station");
+    put(f.manager + 0xf60, std::uintptr_t{});
+    check(onboard(68200) == WheelResult::Playing, "passenger restored");
+    ride.stationHash = 0;
+    check(onboard(68300) == WheelResult::Playing, "same vehicle verified by slot");
+    ride.vehicle[1]++;
+    check(onboard(68400) == WheelResult::Available && !f.target.station, "vehicle changed");
+    ride.stationHash = STATION_ID;
+    check(onboard(68500) == WheelResult::Playing, "new car tuned to self");
+    ride.stationHash = THRILLBILLY;
+    check(onboard(68600) == WheelResult::Available && !f.target.station, "vehicle retuned");
+    ride.stationHash = STATION_ID;
+    put(f.other + 8, WORD(165));
+    check(onboard(68700) == WheelResult::Shared && !f.target.station, "shared passenger audio");
+    put(f.other + 8, WORD(1));
+    check(onboard(68800) == WheelResult::Playing, "exclusive passenger audio");
+    check(poll(VehicleRadio::Off, 68900) == WheelResult::Available && !f.target.station, "passenger off");
+    put(f.manager + 0xf60, clone);
+    put(clone + 0x61c, 3u);
+    check(onboard(69000) == WheelResult::Playing && !f.target.vehicleOnly, "return to driver");
 }
 
 void checkRoute() {

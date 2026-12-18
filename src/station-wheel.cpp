@@ -361,11 +361,40 @@ bool prepareStation(Station& dest, const std::uintptr_t* list, unsigned visible,
 }
 
 WheelResult VehiclePlayback::follow(std::uintptr_t manager, WheelResult status, NativeTarget& target,
-                                    VehicleRadio vehicle, ULONGLONG now) {
+                                    const VehicleSnapshot& snapshot, ULONGLONG now) {
+    const auto vehicle = snapshot.state;
     constexpr ULONGLONG EXIT_GRACE_MS = 1500;
     // 脚本每 100 ms 轮询，预留调度抖动。仅车载音源允许在两次轮询间跨越上下车。
     constexpr ULONGLONG VEHICLE_HANDOFF_MS = 300;
+    // 双主角切换时 CURRENT 或玩家 voice 可能消失。用车载电台重新定位，但绝不接管其他台。
+    const auto ours = reinterpret_cast<std::uintptr_t>(nativeStation.data.data());
+    const bool sameCar = previous.manager == manager && previous.station == ours &&
+        lastVehicle.vehicle == snapshot.vehicle && lastVehicle.index == snapshot.index;
+    const bool inCar = vehicle == VehicleRadio::On && (snapshot.vehicle[0] || snapshot.vehicle[1]);
+    if (inCar && nativeStation.manager == manager &&
+        (status == WheelResult::Available || status == WheelResult::Selected)) {
+        const auto count = read<unsigned>(manager + TOTAL);
+        std::uintptr_t current{}, indexed{};
+        const bool confirmed = snapshot.stationHash == STATION_ID ||
+            (!snapshot.stationHash && sameCar && snapshot.index < count && snapshot.index < MAX_STATIONS &&
+             readBytes(manager + LIST + snapshot.index * sizeof(indexed), &indexed, sizeof(indexed)) && indexed == ours);
+        if (confirmed && count && count < MAX_STATIONS &&
+            readBytes(manager + CURRENT, &current, sizeof(current)) && (!current || current == ours)) {
+            NativeTarget candidate{};
+            const auto result = playingStatus(manager, ours, count, &candidate, true);
+            if (result == WheelResult::Playing) {
+                candidate.exterior = !current;
+                candidate.vehicleOnly = true;
+                target = candidate;
+                status = WheelResult::Playing;
+            } else if (result == WheelResult::Shared || result == WheelResult::Incompatible) {
+                *this = {};
+                return result;
+            }
+        }
+    }
     if (status == WheelResult::Playing && target.station && vehicle == VehicleRadio::On) {
+        lastVehicle = snapshot;
         target.vehicleUntil = now + VEHICLE_HANDOFF_MS;
         previous = target;
         lastInCar = now;
@@ -377,6 +406,7 @@ WheelResult VehiclePlayback::follow(std::uintptr_t manager, WheelResult status, 
     *this = {};
     if (!saved.previous.station || saved.previous.manager != manager ||
         vehicle == VehicleRadio::Unknown || vehicle == VehicleRadio::Off ||
+        (inCar && (!sameCar || (snapshot.stationHash && snapshot.stationHash != STATION_ID))) ||
         (saved.outside && vehicle != VehicleRadio::OnFoot) ||
         (!saved.outside && now - saved.lastInCar > EXIT_GRACE_MS)) return status;
     // 游戏也可能先释放玩家 voice，再清空当前电台。等待期间不向失效声道写入。
