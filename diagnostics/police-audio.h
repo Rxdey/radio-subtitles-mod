@@ -85,6 +85,8 @@ struct Observation {
     HRESULT error{};
     unsigned frames{}, bytes{}, slot{}, sound{}, scans{};
     Signature signal{};
+    std::uint64_t nearbySeq{};
+    unsigned ageMs{}, overlaps{};
 
     bool accepts(std::uintptr_t handle, const CommandId& result) const {
         return connection && !decoded && handle == connection && result.kind == 3 &&
@@ -92,16 +94,29 @@ struct Observation {
     }
 };
 
-// 固定容量，每个调度任务附近最多观察八条不同的流。临近时间不代表语音归属。
+// 各阶段分别限额，同一流可跨阶段复采。时间邻近不代表语音归属。
+constexpr ULONGLONG WINDOW_MS = 2600;
+constexpr std::array<ULONGLONG, 5> PHASE_MS{0, 250, 650, 1250, 2000};
 struct Window {
     std::uint64_t line{};
     ULONGLONG start{};
     struct Stream { std::uintptr_t connection; unsigned decoder; };
-    std::array<Stream, 8> streams{};
+    std::uint64_t sequence{};
+    std::array<Stream, 4> streams{};
+    size_t phase{};
     unsigned count{};
 
+    bool live(ULONGLONG now) const {
+        return line && now >= start && now - start < WINDOW_MS;
+    }
+
     bool reserve(std::uintptr_t handle, unsigned decoder, ULONGLONG now) {
-        if (!line || now < start || now - start >= 1200 || count == streams.size()) return false;
+        if (!live(now)) return false;
+        while (phase + 1 < PHASE_MS.size() && now - start >= PHASE_MS[phase + 1]) {
+            ++phase;
+            count = 0;
+        }
+        if (count == streams.size()) return false;
         for (unsigned i = 0; i < count; ++i)
             if (streams[i].connection == handle && streams[i].decoder == decoder) return false;
         streams[count++] = {handle, decoder};
@@ -111,7 +126,7 @@ struct Window {
 
 void install(std::uintptr_t game);
 void reset();
-void beginDispatch(std::uint64_t line, ULONGLONG now);
+void beginDispatch(std::uint64_t line, ULONGLONG now, std::uint64_t sequence = 0);
 void queued(void* connection, const CommandId& id, std::uint64_t packet, std::uint64_t officer, ULONGLONG now);
 void flush(ULONGLONG now);
 bool observingMix(ULONGLONG now);

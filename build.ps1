@@ -32,7 +32,7 @@ if (!(Test-Path -LiteralPath $PoliceKit -PathType Leaf)) {
 }
 & node "$policeDir/make-police-replies.mjs" $reference $PoliceKit (Join-Path $buildDir 'police-replies.tsv')
 if ($LASTEXITCODE) { throw 'Police reply generation failed.' }
-$policeSources = @('police-radio-probe','police-audio','police-capture','dispatch-text-probe','dispatch-playback') |
+$policeSources = @('police-radio-probe','police-audio','police-capture','dispatch-text-probe','dispatch-playback','dispatch-voice') |
     ForEach-Object { Join-Path $policeDir "$_.cpp" }
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
@@ -288,7 +288,7 @@ try {
         if ($LASTEXITCODE) { throw 'Mixer verification build failed.' }
         & .\check-mixer.exe
         if ($LASTEXITCODE) { throw 'Mixer verification failed.' }
-        & cl.exe @common "/I$sourceDir" "/I$policeDir" "$PSScriptRoot/tests/check-police-audio.cpp" "$policeDir/police-audio.cpp" /Fe:check-police-audio.exe
+        & cl.exe @common "/I$sourceDir" "/I$policeDir" "$PSScriptRoot/tests/check-police-audio.cpp" "$policeDir/police-audio.cpp" "$policeDir/dispatch-voice.cpp" /Fe:check-police-audio.exe
         if ($LASTEXITCODE) { throw 'Police audio diagnostic test build failed.' }
         & .\check-police-audio.exe
         if ($LASTEXITCODE) { throw 'Police audio diagnostic verification failed.' }

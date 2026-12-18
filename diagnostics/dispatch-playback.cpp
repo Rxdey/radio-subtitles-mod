@@ -1,6 +1,7 @@
 #include "dispatch-playback.h"
 #include "police-trace.h"
 #include "police-audio.h"
+#include "dispatch-voice.h"
 
 #include "police-radio-events.h"
 #include "police-runtime.h"
@@ -170,7 +171,7 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
     // 已创建但没有启动的任务也保留记录，和字幕层的过滤分开统计。
     if (police_runtime::diagnostics()) {
 #ifndef RADIO_PUBLIC_BUILD
-        if (std::string_view(result) == "bound") police_audio::beginDispatch(lineId, now);
+        if (!alternate && std::string_view(result) == "bound") dispatch_voice::bind(voice, lineId, now);
 #endif
         char message[240]{};
         std::snprintf(message, sizeof(message),
@@ -250,6 +251,9 @@ void finishUpdate(void* voice, unsigned state) {
 
     logUnstarted(expired, "expired", GetTickCount64());
     if (shown.sequence && police_runtime::diagnostics()) {
+#ifndef RADIO_PUBLIC_BUILD
+        police_audio::beginDispatch(trace.line, shown.startedAt, shown.sequence);
+#endif
         char message[POLICE_DISPATCH_TEXT_BYTES + 90]{};
         std::snprintf(message, sizeof(message), "[PoliceDispatchPlayback] Started: %s", shown.text.data());
         logLine(message);
@@ -261,6 +265,10 @@ void finishUpdate(void* voice, unsigned state) {
 
 void WINAPI initializeNormalVoice(void* voice, void* controller, const void* command) {
     const auto caller = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+#ifndef RADIO_PUBLIC_BUILD
+    // 相同地址复用于其他语音时，先清除上一条调度的跟踪。
+    dispatch_voice::bind(voice, 0, GetTickCount64());
+#endif
     normalVoice.init.load(std::memory_order_acquire)(voice, controller, command);
     bindVoice(voice, controller, command, caller, false);
 }
@@ -273,6 +281,9 @@ void WINAPI initializeAlternateVoice(void* voice, void* controller, const void* 
 
 unsigned WINAPI updateNormalVoice(void* voice) {
     const unsigned state = normalVoice.update.load(std::memory_order_acquire)(voice);
+#ifndef RADIO_PUBLIC_BUILD
+    dispatch_voice::update(voice, state);
+#endif
     finishUpdate(voice, state);
     return state;
 }

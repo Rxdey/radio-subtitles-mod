@@ -22,11 +22,12 @@ function readRules(path) {
 async function review(lines, rules) {
     const playback = [], audio = [], built = [], tasks = [], retired = [];
     const results = new Map();
-    const samples = [];
+    const samples = [], voices = [];
+    let voiceDrops = 0;
     let session = 0;
     const pendingText = [];
     for await (const line of lines) {
-        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task|Unstarted|Audio)\] (.*)/);
+        const record = line.match(/\[Police(DispatchPlayback|RadioProbe|Subtitle|Line|Task|Unstarted|Audio|Voice)\] (.*)/);
         if (!record) continue;
         const [, channel, body] = record;
         if (body.startsWith("Voice task observers:")) {
@@ -46,6 +47,10 @@ async function review(lines, rules) {
         }
         if (!fields.tick) continue;
         const row = { ...fields, session, tick: Number(fields.tick) };
+        if (channel === "Voice") {
+            if (row.phase) voices.push(row);
+            if (row.drops) voiceDrops += Number(row.drops);
+        }
         if (channel === "Unstarted") retired.push(row);
         if (channel === "Line") built.push(row);
         if (channel === "Task") tasks.push(row);
@@ -110,6 +115,23 @@ async function review(lines, rules) {
         nearby: audio.filter(row => row.candidates.length).length,
         tokenOverlap: audio.filter(row => row.candidates.some(c => c.sharedTokens.length)).length
     };
+    if (voices.length || voiceDrops) {
+        // 地址可能复用，使用本次绑定的时间和行号隔离。结束请求单独保留。
+        const key = row => [row.session, row.task, row.line, row.bound].join("/");
+        const byTask = new Map(playback.map(row => [key(row), row]));
+        for (const voice of voices) {
+            const play = byTask.get(key(voice));
+            if (!play) continue;
+            (play.voice ??= []).push({ ...voice, fromStartMs: voice.tick - play.tick });
+        }
+        summary.instances = {
+            events: voices.length, drops: voiceDrops,
+            linked: playback.filter(row => row.voice).length,
+            confirmedEnds: playback.filter(row => row.voice?.some(v => v.phase === "finished")).length,
+            unconfirmed: voices.filter(v => v.phase === "unconfirmed").length,
+            timedOut: voices.filter(v => v.phase === "timeout").length
+        };
+    }
     // 调度窗口只是候选。即使混音槽匹配也不说明该任务最终可听。
     if (samples.length) {
         for (const source of ["officer", "candidate"]) {
@@ -122,7 +144,7 @@ async function review(lines, rules) {
             };
         }
     }
-    return { summary, built, tasks, playback, audio, unstarted, samples };
+    return { summary, built, tasks, playback, audio, unstarted, samples, voices };
 }
 
 async function check() {
@@ -150,6 +172,17 @@ async function check() {
     assert.deepEqual(report.playback[0].results, ["caption-active"]);
     assert.equal(report.audio[0].nextDispatch.delayMs, 90);
     assert.equal(report.unstarted[0].lastState, "2");
+    const voice = await review([
+        "[PoliceVoice] tick=88 line=2 bound=80 task=A phase=update state=2",
+        "[PoliceDispatchPlayback] seq=1 tick=100 line=2 bound=80 task=A",
+        "[PoliceVoice] tick=112 line=2 bound=80 task=A phase=ending reason=4",
+        "[PoliceVoice] tick=113 line=2 bound=80 task=A phase=finished state=6 result=4",
+        "[PoliceVoice] tick=125 line=2 bound=120 task=A phase=update state=2",
+        "[PoliceVoice] tick=130 drops=1"
+    ], new Map());
+    assert.deepEqual(voice.playback[0].voice.map(v => v.fromStartMs), [-12, 12, 13]);
+    assert.equal(voice.summary.instances.confirmedEnds, 1);
+    assert.equal(voice.summary.instances.drops, 1);
     const test = await review([
         "[PoliceAudio] source=officer officer=1 queued=101 decoded=120 slotMatch=167 signature=1 scans=6",
         "[PoliceAudio] source=candidate nearbyLine=2 queued=111 decoded=122 slotMatch=0 signature=1 scans=0",

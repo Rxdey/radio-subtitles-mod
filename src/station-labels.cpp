@@ -127,14 +127,16 @@ bool prepareWheelLabels(std::uintptr_t game) {
         stationForEntity = reinterpret_cast<StationForEntity>(game + 0x4c08790);
     else logError("Station lookup unavailable, retaining game text");
     base = game;
-    if (MH_Initialize() != MH_OK) return false;
+    // 开发版的警用语音观察器可能已先初始化同一份 MinHook。
+    const auto init = MH_Initialize();
+    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) return false;
     if (MH_CreateHook(reinterpret_cast<void*>(game + LOOKUP), reinterpret_cast<void*>(resolve),
             reinterpret_cast<void**>(&originalResolve)) != MH_OK ||
         MH_CreateHook(reinterpret_cast<void*>(game + TITLE), reinterpret_cast<void*>(title),
             reinterpret_cast<void**>(&originalTitle)) != MH_OK ||
         MH_CreateHook(reinterpret_cast<void*>(game + ARTIST), reinterpret_cast<void*>(artist),
             reinterpret_cast<void**>(&originalArtist)) != MH_OK || MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
-        MH_Uninitialize();
+        if (init == MH_OK) MH_Uninitialize();
         return false;
     }
     return true;

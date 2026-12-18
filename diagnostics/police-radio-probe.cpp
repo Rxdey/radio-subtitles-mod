@@ -3,6 +3,7 @@
 #include "police-radio-events.h"
 #include "police-capture.h"
 #include "police-audio.h"
+#include "dispatch-voice.h"
 #include "police-match.h"
 #include "police-sample-budget.h"
 #include "police-voice-index.h"
@@ -306,6 +307,7 @@ DWORD WINAPI captureControl(void*) {
             reportCapture();
         }
 #ifndef RADIO_PUBLIC_BUILD
+        dispatch_voice::flush(now);
         police_audio::flush(now);
 #endif
         expireDispatchTasks();
@@ -426,12 +428,17 @@ extern "C" __declspec(dllexport) void WINAPI configurePoliceRadioV1(police_runti
     if (!police_runtime::diagnostics()) {
         captureGeneration.store(0);
 #ifndef RADIO_PUBLIC_BUILD
+        dispatch_voice::reset();
         police_audio::reset();
 #endif
         return;
     }
 #ifndef RADIO_PUBLIC_BUILD
-    if (originalEnqueue.load()) police_audio::install(reinterpret_cast<std::uintptr_t>(getGameBase()));
+    if (originalEnqueue.load()) {
+        const auto game = reinterpret_cast<std::uintptr_t>(getGameBase());
+        police_audio::install(game);
+        dispatch_voice::install(game);
+    }
 #endif
     // 普通玩家不会启动采样线程，只有显式启用诊断时才需要它。
     if (!workerStarted) {

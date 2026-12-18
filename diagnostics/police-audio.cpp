@@ -16,7 +16,7 @@ std::atomic<bool> installed{};
 std::atomic<ULONGLONG> mixUntil{}, candidateUntil{}, pendingUntil{};
 std::atomic<unsigned> drops{}, faults{};
 std::mutex gate;
-Window window;
+std::array<Window, 4> windows{};
 std::array<Observation, 48> pool{};
 struct Index { unsigned first; Observation* record; };
 std::array<Index, 1024> signatures{};
@@ -104,11 +104,12 @@ void report(const Observation& e) {
     std::snprintf(msg, sizeof(msg),
         "[PoliceAudio] source=%s officer=%llu nearbyLine=%llu queued=%llu decoded=%llu slotMatch=%llu "
         "decoder=%u packetSeq=%u context=%016llX hash=%016llX buffer=%016llX hr=%08lX "
-        "frames=%u bytes=%u peak=%.6f signature=%d scans=%u wave=%016llX sound=%u slot=%u",
+        "frames=%u bytes=%u peak=%.6f signature=%d scans=%u wave=%016llX sound=%u slot=%u nearbySeq=%llu ageMs=%u windows=%u connection=%016llX",
         e.officer ? "officer" : "candidate", e.officer, e.line, e.queued, e.decoded, e.mixed,
         e.id.stream, e.id.sequence, police_runtime::traceToken(e.id.context), e.packet,
         police_runtime::traceToken(e.output), static_cast<unsigned long>(e.error), e.frames, e.bytes,
-        e.signal.peak, int(e.signal.hash != 0), e.scans, police_runtime::traceToken(e.wave), e.sound, e.slot);
+        e.signal.peak, int(e.signal.hash != 0), e.scans, police_runtime::traceToken(e.wave), e.sound, e.slot,
+        e.nearbySeq, e.ageMs, e.overlaps, police_runtime::traceToken(e.connection));
     logLine(msg);
 }
 
@@ -149,16 +150,19 @@ void reset() {
     const std::lock_guard lock(gate);
     signatures.fill({});
     pool.fill({});
-    window = {};
+    windows.fill({});
     pendingUntil = candidateUntil = mixUntil = 0;
 }
 
-void beginDispatch(std::uint64_t line, ULONGLONG now) {
+void beginDispatch(std::uint64_t line, ULONGLONG now, std::uint64_t sequence) {
     if (!installed || !line || !police_runtime::diagnostics()) return;
     const std::unique_lock lock(gate, std::try_to_lock);
     if (!lock) { ++drops; return; }
-    window = {line, now};
-    candidateUntil = now + 1200;
+    auto& oldest = *std::min_element(windows.begin(), windows.end(),
+        [](const Window& a, const Window& b) { return a.start < b.start; });
+    if (oldest.live(now)) ++drops;
+    oldest = {line, now, sequence};
+    candidateUntil = std::max(candidateUntil.load(), now + WINDOW_MS);
 }
 
 void queued(void* connection, const CommandId& id, std::uint64_t packet, std::uint64_t officer, ULONGLONG now) {
@@ -166,11 +170,26 @@ void queued(void* connection, const CommandId& id, std::uint64_t packet, std::ui
     const std::unique_lock lock(gate, std::try_to_lock);
     if (!lock) { ++drops; return; }
     const auto handle = reinterpret_cast<std::uintptr_t>(connection);
-    if (!officer && !window.reserve(handle, id.stream, now)) return;
+    Window* selected = nullptr;
+    unsigned overlaps = 0;
+    if (!officer) {
+        // 重叠调度不能互相覆盖。一次解码只入池一次，并显式记录歧义。
+        for (auto& window : windows) {
+            if (!window.live(now)) continue;
+            ++overlaps;
+            if (!selected && window.reserve(handle, id.stream, now)) selected = &window;
+        }
+        if (!selected) return;
+    }
     for (auto& entry : pool) {
         if (entry.connection) continue;
         pendingUntil = now + OBSERVATION_MS;
-        entry = {handle, id, officer, officer ? 0 : window.line, packet, now};
+        entry = {handle, id, officer, selected ? selected->line : 0, packet, now};
+        if (selected) {
+            entry.nearbySeq = selected->sequence;
+            entry.ageMs = static_cast<unsigned>(now - selected->start);
+            entry.overlaps = overlaps;
+        }
         return;
     }
     ++drops;
