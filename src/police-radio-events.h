@@ -9,13 +9,15 @@
 namespace radio_subtitles {
 
 inline constexpr std::uintptr_t XAPU_ENQUEUE_IMPORT = 0x06794158;
-inline constexpr char POLICE_EVENT_EXPORT[] = "readPoliceRadioEvents";
+inline constexpr char POLICE_EVENT_EXPORT[] = "readPoliceRadioEventsV2";
 
 struct PoliceRadioEvent {
     std::uint64_t sequence;
     ULONGLONG startedAt;
     std::uint32_t durationMs;
     const char* name;  // 指向游戏进程内持续加载的诊断模块。
+    std::uint64_t bank = 0;
+    std::uint32_t stream = 0;
 };
 
 using ReadPoliceEvents = unsigned (WINAPI*)(std::uint64_t afterSequence, PoliceRadioEvent* output, unsigned capacity);

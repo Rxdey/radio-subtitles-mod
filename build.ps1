@@ -2,6 +2,7 @@
 param(
     [string]$SubtitleDb = (Join-Path $PSScriptRoot '..\LocalizationPlus-Database-Radio-2026.12.7\GameSub\radio\subtitles.zh-Hans.sqlite'),
     [string]$MusicDb = (Join-Path $PSScriptRoot '..\LocalizationPlus-Database-Music-2026.12.7\GameSub\music\subtitles.zh-Hans.sqlite'),
+    [string]$PoliceKit = (Join-Path $PSScriptRoot 'build/veyra-sample/translation-kit.police_unified.zip'),
     [string]$Game,
     [string]$AudioIndex,
     [string]$ViceHookRoot,
@@ -26,6 +27,11 @@ if (!(Test-Path -LiteralPath $reference -PathType Leaf)) {
 if ((Get-Content -LiteralPath $reference -TotalCount 1) -notlike '// Police reference v2.*') {
     throw 'Outdated police fingerprints. Rebuild once with -Game and -AudioIndex. See DEVELOPMENT.md.'
 }
+if (!(Test-Path -LiteralPath $PoliceKit -PathType Leaf)) {
+    throw 'Missing police translation worksheet. Download the ZIP or specify -PoliceKit. See DEVELOPMENT.md.'
+}
+& node "$policeDir/make-police-replies.mjs" $reference $PoliceKit (Join-Path $buildDir 'police-replies.tsv')
+if ($LASTEXITCODE) { throw 'Police reply generation failed.' }
 $policeSources = @('police-radio-probe','police-capture','dispatch-text-probe','dispatch-playback') |
     ForEach-Object { Join-Path $policeDir "$_.cpp" }
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -262,7 +268,7 @@ try {
 
     & cl.exe /nologo /c /O2 /MT /W0 /D_CRT_SECURE_NO_WARNINGS stb_vorbis.c "$hookDir/src/buffer.c" "$hookDir/src/hook.c" "$hookDir/src/trampoline.c" "$hookDir/src/hde/hde64.c"
     if ($LASTEXITCODE) { throw 'Cannot compile the Vorbis decoder or station dependencies.' }
-    & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
+    & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\police-replies.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
     if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
 
     if ($Check) {
@@ -286,7 +292,7 @@ try {
         if ($LASTEXITCODE) { throw 'Native audio verification build failed.' }
         & .\check-native.exe
         if ($LASTEXITCODE) { throw 'Native audio verification failed.' }
-        & cl.exe @common "/I$sourceDir" "/I$PSScriptRoot/diagnostics" "$PSScriptRoot/tests/check-police.cpp" "$PSScriptRoot/diagnostics/police-capture.cpp" dispatch-localization.obj dispatch-grammar.obj dispatch-missing.obj police-subtitles.obj /Fe:check-police.exe
+        & cl.exe @common "/I$sourceDir" "/I$PSScriptRoot/diagnostics" "$PSScriptRoot/tests/check-police.cpp" "$PSScriptRoot/diagnostics/police-capture.cpp" dispatch-localization.obj dispatch-grammar.obj dispatch-missing.obj police-subtitles.obj police-replies.obj /Fe:check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification build failed.' }
         & .\check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification failed.' }
@@ -294,7 +300,7 @@ try {
         if ($LASTEXITCODE) { throw 'Police clip caption verification failed.' }
         $exports = & dumpbin.exe /exports .\radio-subtitles.asi
         if ($LASTEXITCODE) { throw 'Cannot inspect exports.' }
-        foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEvents','readPoliceDispatchEvents','reportPoliceRadioWanted') {
+        foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEventsV2','readPoliceDispatchEvents','reportPoliceRadioWanted') {
             if (!($exports -match "\b$name\b")) { throw "Missing integrated police radio export: $name" }
         }
         & dumpbin.exe /headers /dependents .\radio-subtitles.asi |

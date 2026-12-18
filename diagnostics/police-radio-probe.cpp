@@ -205,7 +205,7 @@ std::uint64_t publishClip(const Clip& clip, ULONGLONG now) {
     const std::lock_guard lock(eventMutex);
     const auto durationMs = static_cast<std::uint32_t>(static_cast<std::uint64_t>(clip.samples) * 1000 / clip.rate);
     auto& event = events[eventSequence % EVENT_SLOTS];
-    event = {++eventSequence, now, durationMs, clip.name};
+    event = {++eventSequence, now, durationMs, clip.name, clip.bank, clip.stream};
     return event.sequence;
 }
 
@@ -392,7 +392,7 @@ extern "C" __declspec(dllexport) BOOL policeRadioProbeLogsMatches() {
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEvents(
+extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEventsV2(
     std::uint64_t afterSequence, radio_subtitles::PoliceRadioEvent* output, unsigned capacity) {
     if (!output || !capacity) {
         return 0;

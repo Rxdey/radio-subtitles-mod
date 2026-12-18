@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include "police-subtitles.h"
+#include "police-replies.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -42,7 +43,7 @@ unsigned readEvents(const std::vector<Event>& source, std::uint64_t previous, Ev
     return count;
 }
 
-extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEvents(
+extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEventsV2(
     std::uint64_t previous, PoliceRadioEvent* output, unsigned capacity) {
     return readEvents(officerEvents, previous, output, capacity);
 }
@@ -123,7 +124,7 @@ bool hasResult(std::string_view sourceAndSequence, std::string_view result) {
 bool checkCaptionReasons() {
     logRows.clear();
     constexpr ULONGLONG NOW = 20000;
-    const void* imageMarker = reinterpret_cast<const void*>(readPoliceRadioEvents);
+    const void* imageMarker = reinterpret_cast<const void*>(readPoliceRadioEventsV2);
     const auto gameBase = reinterpret_cast<std::uintptr_t>(&imageMarker) - XAPU_ENQUEUE_IMPORT;
     PoliceSubtitles subtitles;
     constexpr auto LABEL = "dispatch_lost_suspect_agitated_01";
@@ -162,8 +163,51 @@ bool checkCaptionReasons() {
         hasResult("officer seq=7 ", "before-overlay-resume") && hasResult("dispatch seq=2 ", "empty-dispatch-text");
 }
 
+bool checkReplies() {
+    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEventsV2);
+    const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
+    constexpr auto NAME = "dispatch_possible_wanted_suspect_high_01";
+    const PoliceRadioEvent first{1, 40000, 1610, NAME, 0x43991d000ull, 0x0875c6db};
+    const PoliceRadioEvent second{2, 42000, 2712, NAME, 0x30a924000ull, 0x0875c6db};
+    const PoliceRadioEvent air{3, 44000, 1360, "air_unit_gen_dispatch_en_route_01", 0x681a17000ull, 0x04c6ed10};
+    const auto file = "police-replies-test.tsv";
+    {
+        std::ofstream fixture(file);
+        fixture << "audio_id\tduration_ms\tzh_hans\n"
+                << "audio_43991d000_0875c6db\t1611\t第一条\n"
+                << "audio_30a924000_0875c6db\t2712\t第二条\n"
+                << "audio_681a17000_04c6ed10\t1360\t空中回复\n";
+        fixture.close();
+        if (!fixture) return false;
+    }
+    if (!loadPoliceReplies(file)) return false;
+    dispatchEvents.clear();
+    officerEvents.clear();
+    PoliceSubtitles subs;
+    auto verify = [&](PoliceRadioEvent event, std::string_view expected) {
+        officerEvents.push_back(event);
+        subs.poll(game, event.startedAt, 0, true);
+        const auto history = subs.display(event.startedAt);
+        const auto latest = std::find_if(history.rbegin(), history.rend(), [](const auto& line) {
+            return line.text != nullptr;
+        });
+        return latest != history.rend() && std::string_view(latest->text) == expected;
+    };
+    if (!verify(first, "警员 | 第一条") || !verify(second, "警员 | 第二条") ||
+        !verify(air, "空警 | 空中回复")) return false;
+    auto wrong = first;
+    wrong.sequence = 4;
+    wrong.startedAt = 46000;
+    wrong.durationMs = 1800;
+    if (!verify(wrong, std::string("警员 | ") + policeCaptionFor(NAME))) return false;
+    std::ofstream(file, std::ios::app) << "audio_43991d000_0875c6db\t1611\t重复\n";
+    if (loadPoliceReplies(file) || policeReplyFor(first)) return false;
+    std::filesystem::remove(file);
+    return !loadPoliceReplies(file) && !policeReplyFor(second);
+}
+
 bool checkAirUnit() {
-    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEvents);
+    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEventsV2);
     const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
     dispatchEvents.clear();
     for (const auto name : {"air_unit_one_dispatch_arrived_on_scene_01", "air_unit_two_dispatch_en_route_01",
@@ -184,7 +228,7 @@ bool checkAirUnit() {
 }
 
 bool checkAmbient() {
-    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEvents);
+    const void* marker = reinterpret_cast<const void*>(readPoliceRadioEventsV2);
     const auto game = reinterpret_cast<std::uintptr_t>(&marker) - XAPU_ENQUEUE_IMPORT;
     officerEvents.clear();
     dispatchEvents.clear();
@@ -429,7 +473,7 @@ bool checkReference(const char* path) {
 
 int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--reference") {
-        return checkReference(argv[2]) ? 0 : 1;
+        return checkReference(argv[2]) && loadPoliceReplies("police-replies.tsv") ? 0 : 1;
     }
     if (!checkTrace()) {
         std::cerr << "Police trace verification failed\n";
@@ -449,7 +493,7 @@ int main(int argc, char** argv) {
     bool ok = true;
     for (int i = 1; i < argc; ++i) ok = replay(argv[i]) && ok;
     if (!ok) return 2;
-    if (!checkBudget() || !checkCapture() || !checkCaptionReasons() || !checkAirUnit() || !checkAmbient() || !checkEvidence() || !checkDispatchVariants() || !checkText()) {
+    if (!checkBudget() || !checkCapture() || !checkCaptionReasons() || !checkReplies() || !checkAirUnit() || !checkAmbient() || !checkEvidence() || !checkDispatchVariants() || !checkText()) {
         for (const auto& row : logRows) {
             std::puts(row.c_str());
         }

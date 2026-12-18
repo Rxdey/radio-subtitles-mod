@@ -1,4 +1,5 @@
 #include "police-subtitles.h"
+#include "police-replies.h"
 #include "police-runtime.h"
 #include "dispatch-missing.h"
 #include "vicehook-api.h"
@@ -177,7 +178,8 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
                 PoliceSpeaker::Air : PoliceSpeaker::Officer;
             advanceSequence(speaker, lastSequence_, event.sequence, now);
             const char* reason = filterReason(speaker, event.startedAt);
-            const char* text = policeCaptionFor(event.name);
+            const char* text = reason ? nullptr : policeReplyFor(event);
+            if (!reason && !text) text = policeCaptionFor(event.name);
             if (reason || !text) {
                 logCaptionEvent(speaker, event.sequence, event.startedAt, now, reason ? reason : "no-caption-map");
                 continue;

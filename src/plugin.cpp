@@ -4,6 +4,7 @@
 #include "settings-hud.h"
 #include "radio-probe.h"
 #include "police-subtitles.h"
+#include "police-replies.h"
 #include "police-runtime.h"
 #include "dispatch-missing.h"
 #include "station-label.h"
@@ -207,6 +208,9 @@ void runSubtitles() {
             }
             const auto nextMode = police_runtime::select(options.subtitles, options.police, options.policeCapture);
             if (!policeInitialized || nextMode != policeMode) {
+                if (policeMode == police_runtime::Mode::Off && nextMode != police_runtime::Mode::Off) {
+                    radio_subtitles::loadPoliceReplies(subtitlePath().parent_path() / L"police-replies.tsv");
+                }
                 if (nextMode == police_runtime::Mode::Diagnostics) {
                     radio_subtitles::openMissingDispatchLog(subtitlePath().parent_path() / L"dispatch-missing.tsv");
                 }

@@ -6,6 +6,7 @@ $files = [ordered]@{
     'bin/xinput1_4.dll' = Join-Path $ViceHookRoot 'bin/xinput1_4.dll'
     'mods/ViceHook.dll' = Join-Path $ViceHookRoot 'mods/ViceHook.dll'
     'mods/radio-subtitles.asi' = Join-Path $build 'radio-subtitles.asi'
+    'mods/police-replies.tsv' = Join-Path $build 'police-replies.tsv'
     'mods/radio-subtitles.tsv' = Join-Path $build 'radio-subtitles.tsv'
     'mods/radio-subtitles-licenses.txt' = Join-Path $build 'radio-subtitles-licenses.txt'
     'mods/self-radio/default-logo.png' = Join-Path $build 'self-radio/logo.png'
