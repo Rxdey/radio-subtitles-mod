@@ -52,12 +52,12 @@ inline std::uint64_t fingerprint(const float* pcm, unsigned stride) {
     return varied ? hash : 0;
 }
 
-inline Signature measure(const Result& result) {
+inline Signature measure(const Result& result, bool planar = false) {
     if (result.error != S_OK || !result.output || !result.frames || result.frames > MAX_FRAMES) return {};
     const auto monoBytes = result.frames * sizeof(float);
     if (result.bytes != monoBytes && result.bytes != 2 * monoBytes) return {};
-    // 只取左声道，交错双声道需要跳过右声道。
-    const unsigned stride = result.bytes == monoBytes || (result.id.options & 4) ? 1 : 2;
+    // 排列取决于连接配置，命令 options 不能用来判断。双声道分别验证两种左声道布局。
+    const unsigned stride = result.bytes == monoBytes || planar ? 1 : 2;
     Signature best{};
     for (unsigned i = 0; i < result.frames; ++i) {
         const auto* start = result.output + i * stride;
@@ -84,7 +84,8 @@ struct Observation {
     std::uintptr_t output{}, wave{};
     HRESULT error{};
     unsigned frames{}, bytes{}, slot{}, sound{}, scans{};
-    Signature signal{};
+    Signature signal{}, planar{};
+    unsigned matchedStride{};
     std::uint64_t nearbySeq{};
     unsigned ageMs{}, overlaps{};
 

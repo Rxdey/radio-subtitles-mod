@@ -1,4 +1,5 @@
 #include "dispatch-voice.h"
+#include "dispatch-case.h"
 #ifndef RADIO_PUBLIC_BUILD
 #include "police-runtime.h"
 #include "police-trace.h"
@@ -14,10 +15,49 @@ namespace {
 using Address = std::uintptr_t;
 using End = Address (WINAPI*)(void*, unsigned);
 End original{};
+using BuildReport = Address (WINAPI*)(void*, Address, Address, Address);
+using Advance = Address (WINAPI*)(void*);
+BuildReport originalBuild{};
+Advance originalAdvance{};
+Address gameBase{};
+std::atomic<unsigned> readFailures{};
+
+Address WINAPI buildReport(void* report, Address text, Address args, Address kind) {
+    const auto previous = dispatch_case::current;
+    dispatch_case::Context context{};
+    if (police_runtime::diagnostics() &&
+        !dispatch_case::readContext(gameBase, reinterpret_cast<Address>(report), context)) {
+        ++readFailures;
+        context = {};
+    }
+    dispatch_case::current = context;
+    const auto result = originalBuild(report, text, args, kind);
+    dispatch_case::current = previous;
+    return result;
+}
+
+void logRoute(Address task, std::uint64_t line, ULONGLONG now, const void* controller, const void* command) {
+    const auto& ctx = dispatch_case::current;
+    const bool linked = controller && ctx.controller == reinterpret_cast<Address>(controller);
+    dispatch_case::Params params{};
+    const bool valid = dispatch_case::readParams(reinterpret_cast<Address>(command), params);
+    if (!valid) ++readFailures;
+    const auto& p = params.values;
+    char msg[340]{};
+    std::snprintf(msg, sizeof(msg),
+        "[PoliceRoute] tick=%llu line=%llu bound=%llu task=%016llX linked=%d incident=%d "
+        "category=%u selector=%u paramCount=%d params=%08X,%08X,%08X,%08X",
+        now, line, now, police_runtime::traceToken(task), int(linked), linked ? ctx.incident : dispatch_case::UNKNOWN,
+        linked ? ctx.category : UINT_MAX, linked ? ctx.selector : UINT_MAX,
+        valid ? static_cast<int>(params.count) : -1, p[0], p[1], p[2], p[3]);
+    logLine(msg);
+}
+
+
 constexpr ULONGLONG TIMEOUT_MS = 45000;
 struct Sample {
     Address instance{}, owner{}, extra{};
-    unsigned state{}, result{};
+    unsigned state{}, result{}, clockValue{}, flags{};
     bool operator==(const Sample&) const = default;
 };
 struct Watch {
@@ -46,6 +86,8 @@ bool snapshot(Address task, Sample& s) {
         if (!s.instance) return true;
         s.state = *reinterpret_cast<const unsigned*>(s.instance + 0x214);
         if (s.state > 6) return false;
+        s.flags = *reinterpret_cast<const BYTE*>(s.instance + 0x2ac);
+        if (s.state == 5) s.clockValue = *reinterpret_cast<const unsigned*>(s.instance + 0x248);
         if (s.state == 6) s.result = *reinterpret_cast<const unsigned*>(s.instance + 0x218);
         s.owner = *reinterpret_cast<const Address*>(s.instance + 0x1c8);
         s.extra = *reinterpret_cast<const Address*>(s.instance + 0x1d0);
@@ -58,6 +100,42 @@ bool snapshot(Address task, Sample& s) {
 void emit(const Watch& w, const char* phase, ULONGLONG now, unsigned reason = 0) {
     if (count < events.size()) events[count++] = {w, phase, now, reason};
     else ++lost;
+}
+
+// 外层任务在状态 3 后可能不再回调。这里单独记录游戏切到 5 的时间，不能据此断言可听。
+Address WINAPI advanceVoice(void* instance) {
+    const auto value = originalAdvance(instance);
+    if (!instance || !active.load(std::memory_order_relaxed) || !police_runtime::diagnostics()) return value;
+    const auto now = GetTickCount64();
+    const std::unique_lock lock(gate, std::try_to_lock);
+    if (!lock) { ++lost; return value; }
+    for (auto& w : watches) {
+        if (!w.task || w.sample.instance != reinterpret_cast<Address>(instance)) continue;
+        Sample next{};
+        if (!snapshot(w.task, next)) { ++readFailures; break; }
+        if (next.instance == w.sample.instance && next.state == 5 && w.sample.state != 5) {
+            w.sample = next;
+            emit(w, "transition5", now);
+        }
+        break;
+    }
+    return value;
+}
+
+template<class Fn, size_t N>
+bool attach(Address entry, const BYTE (&signature)[N], Fn callback, Fn& trampoline) {
+    auto* target = reinterpret_cast<void*>(entry);
+    BYTE bytes[N]{};
+    if (!ReadProcessMemory(GetCurrentProcess(), target, bytes, N, nullptr) ||
+        !std::equal(std::begin(signature), std::end(signature), bytes)) {
+        logLine("[PoliceVoice] Optional observer signature mismatch.");
+        return false;
+    }
+    auto status = MH_CreateHook(target, reinterpret_cast<void*>(callback), reinterpret_cast<void**>(&trampoline));
+    if (status == MH_OK) status = MH_EnableHook(target);
+    if (status == MH_OK) return true;
+    logLine(MH_StatusToString(status));
+    return false;
 }
 
 Watch ending(Address instance, unsigned reason) {
@@ -104,9 +182,9 @@ void report(const Event& event) {
     char msg[420]{};
     std::snprintf(msg, sizeof(msg),
         "[PoliceVoice] tick=%llu line=%llu bound=%llu task=%016llX phase=%s outer=%u instance=%016llX "
-        "state=%u result=%u reason=%u owner=%016llX extra=%016llX",
+        "state=%u result=%u reason=%u owner=%016llX extra=%016llX flags=%02X clockValue=%u",
         event.tick, w.line, w.bound, traceToken(w.task), event.phase, w.outer, traceToken(s.instance),
-        s.state, s.result, event.reason, traceToken(s.owner), traceToken(s.extra));
+        s.state, s.result, event.reason, traceToken(s.owner), traceToken(s.extra), s.flags, s.clockValue);
     logLine(msg);
 }
 }
@@ -129,14 +207,22 @@ void install(Address game) {
         logLine(MH_StatusToString(status));
         return;
     }
+    gameBase = game;
+    constexpr BYTE buildSig[]{0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x10,0x02,0,0};
+    constexpr BYTE advanceSig[]{0x41,0x57,0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x58};
+    const bool cases = attach(game + 0x1a205c0, buildSig, buildReport, originalBuild);
+    const bool transitions = attach(game + 0x2a935e0, advanceSig, advanceVoice, originalAdvance);
+    logLine(cases ? "[PoliceRoute] Report observer ready." : "[PoliceRoute] Report observer unavailable.");
+    logLine(transitions ? "[PoliceVoice] Stage 5 observer ready." : "[PoliceVoice] Stage 5 observer unavailable.");
     ready = true;
     logLine("[PoliceVoice] Instance observer ready.");
 }
 
-void bind(void* task, std::uint64_t line, ULONGLONG now) {
+void bind(void* task, std::uint64_t line, ULONGLONG now, const void* controller, const void* command) {
     if (!ready || !task || !police_runtime::diagnostics()) return;
-    const std::lock_guard lock(gate);
     const auto key = reinterpret_cast<Address>(task);
+    if (line && command) logRoute(key, line, now, controller, command);
+    const std::lock_guard lock(gate);
     Watch* freeSlot = nullptr;
     for (auto& w : watches) {
         if (w.task == key) { emit(w, "reused", now); w = {}; }
@@ -192,6 +278,11 @@ void flush(ULONGLONG now) {
         count = 0;
     }
     for (size_t i = 0; i < size; ++i) report(copy[i]);
+    if (const auto failed = readFailures.exchange(0)) {
+        char msg[100]{};
+        std::snprintf(msg, sizeof(msg), "[PoliceRoute] tick=%llu readFailures=%u", now, failed);
+        logLine(msg);
+    }
     if (const auto dropped = lost.exchange(0)) {
         char msg[96]{};
         std::snprintf(msg, sizeof(msg), "[PoliceVoice] tick=%llu drops=%u", now, dropped);

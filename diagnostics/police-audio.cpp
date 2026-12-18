@@ -34,9 +34,9 @@ bool copyResult(Result& dest, const Result* source) {
     }
 }
 
-Signature safeMeasure(const Result& result) {
+Signature safeMeasure(const Result& result, bool planar = false) {
     __try {
-        return measure(result);
+        return measure(result, planar);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ++faults;
         return {};
@@ -56,10 +56,13 @@ void recordResult(void* connection, const Result& result, ULONGLONG now) {
         entry.error = result.error;
         entry.signal = safeMeasure(result);
         entry.scans = scans;
-        if (entry.signal.hash) {
-            auto& index = bucket(entry.signal.first);
+        if (result.frames && result.bytes == result.frames * 2 * sizeof(float))
+            entry.planar = safeMeasure(result, true);
+        for (const auto& signature : {entry.signal, entry.planar}) {
+            if (!signature.hash) continue;
+            auto& index = bucket(signature.first);
             if (index.record && index.record != &entry) ++drops;
-            index = {entry.signal.first, &entry};
+            index = {signature.first, &entry};
             mixUntil = now + OBSERVATION_MS;
         }
         break;
@@ -85,8 +88,10 @@ void scan(std::uintptr_t wave, unsigned sound, unsigned slot, const float* pcm, 
             auto& index = bucket(first);
             if (!index.record || index.first != first) continue;
             auto& entry = *index.record;
-            if (now < entry.decoded || now - entry.queued >= OBSERVATION_MS ||
-                fingerprint(pcm + i, 1) != entry.signal.hash) continue;
+            if (entry.mixed || now < entry.decoded || now - entry.queued >= OBSERVATION_MS) continue;
+            const auto hash = fingerprint(pcm + i, 1);
+            if (!hash || (hash != entry.signal.hash && hash != entry.planar.hash)) continue;
+            entry.matchedStride = hash == entry.planar.hash || entry.bytes == entry.frames * sizeof(float) ? 1 : 2;
             entry.mixed = now;
             entry.wave = wave;
             entry.sound = sound;
@@ -104,12 +109,12 @@ void report(const Observation& e) {
     std::snprintf(msg, sizeof(msg),
         "[PoliceAudio] source=%s officer=%llu nearbyLine=%llu queued=%llu decoded=%llu slotMatch=%llu "
         "decoder=%u packetSeq=%u context=%016llX hash=%016llX buffer=%016llX hr=%08lX "
-        "frames=%u bytes=%u peak=%.6f signature=%d scans=%u wave=%016llX sound=%u slot=%u nearbySeq=%llu ageMs=%u windows=%u connection=%016llX",
+        "frames=%u bytes=%u peak=%.6f signature=%d scans=%u wave=%016llX sound=%u slot=%u nearbySeq=%llu ageMs=%u windows=%u connection=%016llX stride=%u",
         e.officer ? "officer" : "candidate", e.officer, e.line, e.queued, e.decoded, e.mixed,
         e.id.stream, e.id.sequence, police_runtime::traceToken(e.id.context), e.packet,
         police_runtime::traceToken(e.output), static_cast<unsigned long>(e.error), e.frames, e.bytes,
-        e.signal.peak, int(e.signal.hash != 0), e.scans, police_runtime::traceToken(e.wave), e.sound, e.slot,
-        e.nearbySeq, e.ageMs, e.overlaps, police_runtime::traceToken(e.connection));
+        std::max(e.signal.peak, e.planar.peak), int(e.signal.hash || e.planar.hash), e.scans, police_runtime::traceToken(e.wave), e.sound, e.slot,
+        e.nearbySeq, e.ageMs, e.overlaps, police_runtime::traceToken(e.connection), e.matchedStride);
     logLine(msg);
 }
 
@@ -214,8 +219,10 @@ void flush(ULONGLONG now) {
         const std::lock_guard lock(gate);
         for (auto& entry : pool) {
             if (!entry.connection || now < entry.queued + OBSERVATION_MS) continue;
-            auto& index = bucket(entry.signal.first);
-            if (index.record == &entry) index = {};
+            for (const auto& signature : {entry.signal, entry.planar}) {
+                auto& index = bucket(signature.first);
+                if (index.record == &entry) index = {};
+            }
             if (entry.decoded && !entry.mixed) entry.scans = scans - entry.scans;
             done[count++] = entry;
             entry = {};

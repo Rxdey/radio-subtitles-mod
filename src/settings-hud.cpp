@@ -69,10 +69,12 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
         const bool ascii = std::all_of(item.value.begin(), item.value.end(), [](wchar_t ch) { return ch < 128; });
         c.text(clip(item.value, ascii ? 21 : 14), y + .009f, .89f, focus || item.disabled ? color : MUTED, true);
     }
-    c.rect(y, .076f, 0x091520F5);
+    c.rect(y, .104f, 0x091520F5);
     if (progress >= 0) c.rect(y, .003f, ACCENT, std::clamp(progress, 0.f, 1.f));
-    c.text(clip(status, 29), y + .010f, .81f, WHITE);
-    c.text(hint, y + .041f, .75f, MUTED);
+    // 单独保留选中项说明，扫描进度和临时提示只更新状态行。
+    c.text(rows.at(selected).description, y + .010f, .82f, WHITE);
+    c.text(clip(status, 29), y + .041f, .78f, ACCENT);
+    c.text(hint, y + .071f, .75f, MUTED);
 }
 
 }

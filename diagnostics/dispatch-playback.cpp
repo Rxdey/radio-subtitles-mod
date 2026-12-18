@@ -2,6 +2,7 @@
 #include "police-trace.h"
 #include "police-audio.h"
 #include "dispatch-voice.h"
+#include "dispatch-case.h"
 
 #include "police-radio-events.h"
 #include "police-runtime.h"
@@ -63,6 +64,7 @@ struct Voice {
     bool ambiguous = false;
     unsigned observedUpdates = 0;
     unsigned lastState = 0;
+    bool playerDispatch = false;
 };
 
 std::uintptr_t imageBase = 0;
@@ -121,6 +123,11 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
         logLine("[PoliceDispatchPlayback] Could not read the scanner sound and text IDs.");
     }
 
+    dispatch_case::Params params{};
+    if (isScanner && hasText && !dispatch_case::readParams(reinterpret_cast<std::uintptr_t>(command), params)) {
+        logLine("[PoliceDispatchPlayback] Cannot read parameters, using ambient channel.");
+        params = {};
+    }
     Unstarted replaced{}, expired{};
     std::unique_lock lock(mutex);
     const auto now = GetTickCount64();
@@ -154,6 +161,7 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
             result = "bound";
             *slot = {voice, line, reinterpret_cast<std::uintptr_t>(controller),
                      reinterpret_cast<std::uintptr_t>(command), now, alternate};
+            slot->playerDispatch = dispatch_case::isPlayerDispatch(params);
             // 同一正文可能在缓存期内由多次构造产生。保留播放逻辑，诊断时标出歧义。
             if (police_runtime::diagnostics()) {
                 slot->ambiguous = std::any_of(lines.begin(), lines.end(), [&](const Line& other) {
@@ -171,7 +179,7 @@ void bindVoice(void* voice, void* controller, const void* command, std::uintptr_
     // 已创建但没有启动的任务也保留记录，和字幕层的过滤分开统计。
     if (police_runtime::diagnostics()) {
 #ifndef RADIO_PUBLIC_BUILD
-        if (!alternate && std::string_view(result) == "bound") dispatch_voice::bind(voice, lineId, now);
+        if (!alternate && std::string_view(result) == "bound") dispatch_voice::bind(voice, lineId, now, controller, command);
 #endif
         char message[240]{};
         std::snprintf(message, sizeof(message),
@@ -235,6 +243,7 @@ void finishUpdate(void* voice, unsigned state) {
             shown.sequence = ++eventSequence;
             shown.startedAt = now;
             shown.text = record.line.text;
+            shown.playerDispatch = record.playerDispatch;
             if (police_runtime::diagnostics()) {
                 const auto& line = record.line;
                 trace = {line.id, line.hash, line.recordedAt, record.boundAt, record.controller, record.command,
@@ -386,7 +395,7 @@ void rememberDispatchText(const char* text, DispatchSelection selection) {
     }
 }
 
-extern "C" __declspec(dllexport) unsigned WINAPI readPoliceDispatchEvents(
+extern "C" __declspec(dllexport) unsigned WINAPI readPoliceDispatchEventsV2(
     std::uint64_t afterSequence, PoliceDispatchEvent* output, unsigned capacity) {
     if (!output || !capacity) {
         return 0;

@@ -5,15 +5,19 @@ param(
     [string]$PoliceKit = (Join-Path $PSScriptRoot 'build/veyra-sample/translation-kit.police_unified.zip'),
     [string]$Game,
     [string]$AudioIndex,
-    [string]$ViceHookRoot,
+    [switch]$Release,
     [switch]$Check
 )
 
 $ErrorActionPreference = 'Stop'
-$buildDir = Join-Path $PSScriptRoot 'build'
+$buildRoot = Join-Path $PSScriptRoot 'build'
+# 开发版与发行版各用独立目录，避免测试覆盖待发布的插件。
+$buildDir = Join-Path $buildRoot ($Release ? 'release' : 'dev')
+$depsDir = Join-Path $buildRoot 'deps'
+New-Item -ItemType Directory -Path $buildDir, $depsDir -Force | Out-Null
 $sourceDir = Join-Path $PSScriptRoot 'src'
 $policeDir = Join-Path $PSScriptRoot 'diagnostics'
-$refDir = Join-Path $buildDir 'police-radio-diagnostics'
+$refDir = Join-Path $buildRoot 'police-radio-diagnostics'
 $reference = Join-Path $refDir 'police-radio-reference.inc'
 if ($Game -or $AudioIndex) {
     if (!$Game -or !$AudioIndex) { throw 'Specify both -Game and -AudioIndex.' }
@@ -217,7 +221,6 @@ foreach ($row in $musicRows) {
     }
 }
 
-New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 $logoDir = Join-Path $buildDir 'self-radio'
 New-Item -ItemType Directory -Path $logoDir -Force | Out-Null
 & (Join-Path $PSScriptRoot 'build-logo.ps1') -OutputPath (Join-Path $logoDir 'logo.png')
@@ -235,7 +238,7 @@ Set-Content -LiteralPath $trackPath -Encoding utf8NoBOM -Value ($metadataRows + 
 
 # 将第三方源码固定到已核对的版本，首次构建下载，之后直接复用本地副本。
 function Get-BuildSource([string]$Name, [string]$Uri, [string]$Digest) {
-    $target = Join-Path $buildDir $Name
+    $target = Join-Path $depsDir $Name
     if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne $Digest) {
         Invoke-WebRequest -Uri $Uri -OutFile "$target.partial" -TimeoutSec 90
         if ((Get-FileHash -LiteralPath "$target.partial").Hash -ne $Digest) {
@@ -248,16 +251,19 @@ function Get-BuildSource([string]$Name, [string]$Uri, [string]$Digest) {
 Get-BuildSource 'stb_vorbis.c' 'https://raw.githubusercontent.com/nothings/stb/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c' '97A8FEBC738E6A29FAFC8D8BC557C7F17AD3DB7BA6544485F59395CC6008B764'
 Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.4' '172708123DAA0C98D20D3A980B16A50BE14AF243DC95DEE6F79C24193AD010E4'
 $hookDir = Join-Path $buildDir 'minhook-1.3.4'
-Expand-Archive -LiteralPath (Join-Path $buildDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
+Expand-Archive -LiteralPath (Join-Path $depsDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
 Copy-Item -LiteralPath "$hookDir/LICENSE.txt" -Destination "$buildDir/radio-subtitles-licenses.txt" -Force
 $localSources = @('self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
     ForEach-Object { Join-Path $sourceDir "$_.cpp" }
 $localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib','propsys.lib','uuid.lib',
     'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
 
-$common = @("/I$buildDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+Set-Content -LiteralPath (Join-Path $buildDir 'radio-version.h') -Encoding ASCII -Value ('#define RADIO_VERSION "' + $version + '"')
+$common = @("/I$buildDir", "/I$depsDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
 # 打包时固定关闭采样，旧配置中的诊断开关不能启用发行版采样。
-if ($ViceHookRoot) {
+if ($Release) {
     $common += '/DRADIO_PUBLIC_BUILD'
     $localSources = $localSources | Where-Object { (Split-Path $_ -Leaf) -ne 'radio-probe.cpp' }
 }
@@ -266,7 +272,7 @@ try {
     & lib.exe /nologo /machine:x64 "/def:$sourceDir\vicehook.def" /out:ViceHook.lib
     if ($LASTEXITCODE -ne 0) { throw 'Could not generate ViceHook.lib.' }
 
-    & cl.exe /nologo /c /O2 /MT /W0 /D_CRT_SECURE_NO_WARNINGS stb_vorbis.c "$hookDir/src/buffer.c" "$hookDir/src/hook.c" "$hookDir/src/trampoline.c" "$hookDir/src/hde/hde64.c"
+    & cl.exe /nologo /c /O2 /MT /W0 /D_CRT_SECURE_NO_WARNINGS "$depsDir/stb_vorbis.c" "$hookDir/src/buffer.c" "$hookDir/src/hook.c" "$hookDir/src/trampoline.c" "$hookDir/src/hde/hde64.c"
     if ($LASTEXITCODE) { throw 'Cannot compile the Vorbis decoder or station dependencies.' }
     & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\police-replies.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
     if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
@@ -304,11 +310,11 @@ try {
         if ($LASTEXITCODE) { throw 'Police subtitle verification build failed.' }
         & .\check-police.exe
         if ($LASTEXITCODE) { throw 'Police subtitle verification failed.' }
-        & .\check-police.exe --reference 'police-radio-diagnostics/police-radio-reference.inc'
+        & .\check-police.exe --reference $reference
         if ($LASTEXITCODE) { throw 'Police clip caption verification failed.' }
         $exports = & dumpbin.exe /exports .\radio-subtitles.asi
         if ($LASTEXITCODE) { throw 'Cannot inspect exports.' }
-        foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEventsV2','readPoliceDispatchEvents','reportPoliceRadioWanted') {
+        foreach ($name in 'configurePoliceRadioV1','readPoliceRadioEventsV2','readPoliceDispatchEventsV2','reportPoliceRadioWanted') {
             if (!($exports -match "\b$name\b")) { throw "Missing integrated police radio export: $name" }
         }
         & dumpbin.exe /headers /dependents .\radio-subtitles.asi |
@@ -319,8 +325,8 @@ try {
     Pop-Location
 }
 
-if ($ViceHookRoot) {
-    & (Join-Path $PSScriptRoot 'package-larp.ps1') -ViceHookRoot $ViceHookRoot
+if ($Release) {
+    & (Join-Path $PSScriptRoot 'package.ps1')
 }
 
 Write-Output "Built $(Join-Path $buildDir 'radio-subtitles.asi') with $($musicRows.Count) music cues and $($spokenRows.Count) spoken cues across $($spokenHashes.Count) spoken tracks."

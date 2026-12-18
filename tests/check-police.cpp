@@ -48,7 +48,7 @@ extern "C" __declspec(dllexport) unsigned WINAPI readPoliceRadioEventsV2(
     return readEvents(officerEvents, previous, output, capacity);
 }
 
-extern "C" __declspec(dllexport) unsigned WINAPI readPoliceDispatchEvents(
+extern "C" __declspec(dllexport) unsigned WINAPI readPoliceDispatchEventsV2(
     std::uint64_t previous, PoliceDispatchEvent* output, unsigned capacity) {
     return readEvents(dispatchEvents, previous, output, capacity);
 }
@@ -138,6 +138,7 @@ bool checkCaptionReasons() {
     officerEvents.push_back({3, NOW + 305, 1700, "unmapped_dispatch_event"});
     officerEvents.push_back({4, NOW + 310, 2300, LABEL});
     PoliceDispatchEvent dispatch{};
+    dispatch.playerDispatch = true;
     dispatch.sequence = 1;
     dispatch.startedAt = NOW + 310;
     dispatch.durationMs = 2800;
@@ -240,23 +241,29 @@ bool checkAmbient() {
     subs.poll(game, 60400, 0, false);
     const auto line = subs.display(60400)[0];
     if (!line.text || !std::string_view(line.text).starts_with("调度 | 7-2-4号警组") ||
-        !line.subdued || line.opacity > 0.39f || line.opacity < 0.37f || subs.display(64300)[0].text) return false;
-    PoliceSubtitles hidden, normal, delayed;
-    for (auto tick : {60000ull, 60400ull}) {
-        hidden.poll(game, tick, 0, false, AmbientDispatch::Hide);
-        normal.poll(game, tick, 0, false, AmbientDispatch::Normal);
-        delayed.poll(game, tick, 0, tick == 60400, AmbientDispatch::Hide);
-    }
-    if (hidden.display(60400)[0].text || normal.display(60400)[0].opacity != 1.f || normal.display(60400)[0].subdued ||
-        delayed.display(60400)[0].opacity != 1.f) return false;
+        !line.ambient || line.opacity != 1.f || line.backgroundOpacity != .5f || subs.display(64300)[0].text) return false;
+    // 无警星时玩家调度仍正常显示，开启通缉后背景行仍可独立更新。
     event.sequence = 2;
-    event.startedAt = 61000;
+    event.startedAt = 60500;
+    event.playerDispatch = true;
     dispatchEvents.push_back(event);
-    subs.poll(game, 61000, 0, false);
-    subs.poll(game, 61400, 0, false);
-    if (!subs.display(61400)[0].text || subs.display(61400)[1].text) return false;
-    subs.poll(game, 61500, 0, true);
-    if (subs.display(61500)[0].text) return false;
+    subs.poll(game, 60900, 0, false);
+    const auto both = subs.display(60900);
+    if (!both[0].ambient || !both[1].text || both[1].ambient || both[1].opacity != 1.f) return false;
+    event.sequence = 3;
+    event.startedAt = 61000;
+    event.playerDispatch = false;
+    std::snprintf(event.text.data(), event.text.size(), "All units please be advised.");
+    dispatchEvents.push_back(event);
+    subs.poll(game, 61000, 0, true, true, 55);
+    const auto updated = subs.display(61000);
+    if (!updated[0].ambient || !updated[0].text || std::string_view(updated[0].text).find("7-2-4") != std::string_view::npos ||
+        std::abs(updated[0].backgroundOpacity - .55f) > .001f || !updated[1].text || updated[2].text) return false;
+    subs.poll(game, 61100, 0, true, false);
+    if (subs.display(61100)[0].ambient || !subs.display(61100)[0].text || subs.display(61100)[1].text) return false;
+    PoliceSubtitles hidden;
+    hidden.poll(game, 61100, 0, true, false);
+    if (!hidden.display(61100)[0].text || hidden.display(61100)[0].ambient || hidden.display(61100)[1].text) return false;
     return policeCaptionFor("dispatch_suspect_on_foot_headed_west_02") &&
         policeCaptionFor("air_unit_two_dispatch_arrived_on_scene_01") &&
         policeCaptionFor("dispatch_copy_01") && !policeCaptionFor("generic_shocked_01") &&

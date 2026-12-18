@@ -51,7 +51,6 @@ std::string lower(std::string text) {
 using Field = std::pair<std::string, std::string>;
 std::vector<Field> fields(const Settings& v) {
     auto flag = [](bool value) { return value ? "true" : "false"; };
-    constexpr std::array AMBIENT{"dim", "hide", "normal"};
     constexpr std::array SUFFIXES{"keep", "known", "last"};
     return {
         {"Radio.Enabled", flag(v.enabled)}, {"Radio.Name", utf8(v.name)},
@@ -65,7 +64,8 @@ std::vector<Field> fields(const Settings& v) {
         {"Subtitles.Enabled", flag(v.subtitles)}, {"Subtitles.Radio", flag(v.speech)},
         {"Subtitles.Podcast", flag(v.podcast)}, {"Subtitles.Music", flag(v.music)},
         {"Subtitles.SelfRadio", flag(v.localLyrics)}, {"Subtitles.Police", flag(v.police)},
-        {"Subtitles.AmbientDispatch", AMBIENT.at(static_cast<int>(v.ambient))},
+        {"Subtitles.AmbientDispatch", flag(v.ambient)},
+        {"Subtitles.AmbientOpacity", std::to_string(v.ambientOpacity)},
         {"Diagnostics.PoliceCapture", flag(v.policeCapture)},
         {"Hotkeys.OpenSettings", hotkeyText(v.keys[0])}, {"Hotkeys.PreviousTrack", hotkeyText(v.keys[1])},
         {"Hotkeys.NextTrack", hotkeyText(v.keys[2])}
@@ -102,15 +102,16 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
         if (value != "keep" && value != "known" && value != "last") throw std::runtime_error("Invalid QualitySuffix");
         v.quality = value == "keep" ? QualityMode::Keep : value == "known" ? QualityMode::Known : QualityMode::Last;
     } else if (key == "subtitles.ambientdispatch") {
-        if (value == "dim") v.ambient = AmbientDispatch::Dim;
-        else if (value == "hide") v.ambient = AmbientDispatch::Hide;
-        else if (value == "normal") v.ambient = AmbientDispatch::Normal;
+        // 沿用旧版隐藏偏好，其余显示模式统一迁移到独立背景行。
+        if (value == "dim" || value == "normal" || value == "true" || value == "1") v.ambient = true;
+        else if (value == "hide" || value == "false" || value == "0") v.ambient = false;
         else throw std::runtime_error("Invalid AmbientDispatch");
-    } else if (key == "music.volume") {
+    } else if (key == "music.volume" || key == "subtitles.ambientopacity") {
+        auto& percent = key == "music.volume" ? v.volume : v.ambientOpacity;
         const auto end = value.data() + value.size();
-        const auto n = std::from_chars(value.data(), end, v.volume);
-        if (n.ec != std::errc{} || n.ptr != end || v.volume < 0 || v.volume > 100)
-            throw std::runtime_error("Invalid Volume");
+        const auto n = std::from_chars(value.data(), end, percent);
+        if (n.ec != std::errc{} || n.ptr != end || percent < 0 || percent > 100)
+            throw std::runtime_error("Invalid percentage: " + key);
     } else throw std::runtime_error("Unknown config entry: " + key);
 }
 
@@ -177,7 +178,7 @@ void saveSettings(const fs::path& dir, const Settings& options) {
            "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 默认 native（切换到此模式需重启游戏），可选 independent。\n"
            "; 音量 0 至 100。QualitySuffix 可选 keep / known / last。\n"
            "; Police 可单独关闭实验性警用字幕。PoliceCapture 仅用于诊断，会产生大量日志。\n"
-           "; 非通缉调度 AmbientDispatch 可选 dim（弱化）/ hide（隐藏）/ normal（正常）。\n"
+           "; 背景调度 AmbientDispatch 可选 true / false，AmbientOpacity 设置黑底不透明度（0–100），不影响白字。\n"
            "; 快捷键只在此文件编辑，7 为主键盘，NumPad7 为数字小键盘。\n";
     std::string section;
     for (const auto& [key, value] : fields(options)) {

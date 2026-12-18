@@ -1,6 +1,8 @@
 #include "radio-state.h"
 #include "radio-logo.h"
 #include "local-runtime.h"
+#include "hotkeys.h"
+#include "radio-version.h"
 #include "settings-hud.h"
 #include "radio-probe.h"
 #include "police-subtitles.h"
@@ -19,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -137,13 +140,22 @@ void setPanelHeadings(radio_subtitles::SubtitlePanel& targetPanel, const radio_s
     };
 }
 
+void announceLoaded(WORD shortcut) {
+    const auto key = local::hotkeyText(shortcut);
+    logLine(("Radio Subtitles v" RADIO_VERSION " loaded, settings: " + key).c_str());
+    showNotification(("自电台与无线电字幕 v" RADIO_VERSION " 已加载  |  设置 " + key).c_str());
+}
+
 void runSubtitles() {
     if (!radio_subtitles::canReadRadio()) {
         return;
     }
+    bool announcePending = false;
+    ULONGLONG visibleSince = 0;
     try {
         local::startLocalRadio(subtitlePath().parent_path());
         subtitleCatalog = radio_subtitles::loadSubtitleCatalog(subtitlePath());
+        announcePending = !subtitleCatalog.empty();
     } catch (const std::exception& error) {
         char message[256]{};
         std::snprintf(message, sizeof(message), "[RadioSubtitles] %s", error.what());
@@ -224,6 +236,16 @@ void runSubtitles() {
             const auto wheel = local::updateWheel(gameBase, available, options, local::currentPlayback(), paused);
             tuned = wheel.tuned;
             local::updateLocalRadio(now, wheel, paused);
+            // 等待前台游戏画面稳定，避免提示在加载画面或菜单中消失。
+            if (announcePending) {
+                if (reason || paused || !gameWindow || gameWindow != GetForegroundWindow() || IsIconic(gameWindow))
+                    visibleSince = 0;
+                else if (!visibleSince) visibleSince = now;
+                else if (now - visibleSince >= 1000) {
+                    announceLoaded(options.keys[0]);
+                    announcePending = false;
+                }
+            }
 #ifndef RADIO_PUBLIC_BUILD
             local::pollRadioProbe(gameBase, now, tuned, paused);
 #endif
@@ -263,7 +285,7 @@ void runSubtitles() {
             nextRead = now + READ_INTERVAL_MS;
             if (policeMode != police_runtime::Mode::Off) {
                 police.poll(gameBase, now, (std::max)(resumeAfter, policeResume),
-                            radio_subtitles::isLocalPlayerWanted(), options.ambient);
+                            radio_subtitles::isLocalPlayerWanted(), options.ambient, options.ambientOpacity);
             }
             auto radio = tuned ? radio_subtitles::RadioSnapshot{} : radio_subtitles::readRadioSnapshot();
             // 下车瞬间游戏接口仍可能返回克隆模板的曲目，不能显示成原版歌词。

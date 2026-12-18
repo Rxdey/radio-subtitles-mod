@@ -415,8 +415,9 @@ void checkOptions() {
     check(!options.policeCapture, "diagnostics default off");
     options.policeCapture = true;
     options.nativeAudio = true;
-    check(options.ambient == radio_subtitles::AmbientDispatch::Dim, "legacy ambient default");
-    options.ambient = radio_subtitles::AmbientDispatch::Hide;
+    check(options.ambient && options.ambientOpacity == 50, "legacy ambient default");
+    options.ambient = false;
+    options.ambientOpacity = 65;
     options.podcast = false;
     options.name = L"星河 #7";
     options.logo = L"新图标.png";

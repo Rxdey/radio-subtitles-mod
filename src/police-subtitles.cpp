@@ -21,7 +21,6 @@ constexpr ULONGLONG AFTER_WANTED_MS = 2500;
 constexpr std::size_t MAX_PENDING_CAPTIONS = 6;
 constexpr ULONGLONG FADE_MS = 1350;
 constexpr ULONGLONG AMBIENT_FADE_MS = 800;
-constexpr float AMBIENT_ALPHA = 0.38f;
 constexpr ULONGLONG MAX_EVENT_DELAY_MS = 1400;
 
 // 空警和地面警员共用指纹事件序号，日志保留原始通道，另记显示角色。
@@ -118,12 +117,12 @@ DispatchText formatPoliceCaption(PoliceSpeaker speaker, DispatchText text) {
 }
 
 void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG resumeAfter, bool wanted,
-                           AmbientDispatch mode) {
-    if (wanted || mode != ambientMode_) {
+                           bool showAmbient, int ambientOpacity) {
+    ambientAlpha_ = std::clamp(ambientOpacity, 0, 100) / 100.f;
+    if (!showAmbient) {
         ambient_ = {};
         ambientFadeAt_ = 0;
     }
-    ambientMode_ = mode;
     if (wanted) {
         if (now >= pursuitUntil_) {
             pursuitStartedAt_ = now > WANTED_POLL_TOLERANCE_MS ? now - WANTED_POLL_TOLERANCE_MS : 0;
@@ -209,6 +208,17 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
                 logCaptionEvent(speaker, event.sequence, event.startedAt, now, reason);
                 continue;
             }
+            // 背景调度只覆盖独立行，不进入玩家队列，也不受警星变化影响。
+            if (!event.playerDispatch) {
+                logCaptionEvent(speaker, event.sequence, event.startedAt, now,
+                                showAmbient ? "ambient-active" : "ambient-hidden");
+                if (showAmbient) {
+                    ambient_ = {formatPoliceCaption(speaker, std::move(localized)), event.startedAt,
+                                event.durationMs, speaker, event.sequence};
+                    ambientFadeAt_ = now + std::clamp<ULONGLONG>(event.durationMs, 2500, 5000);
+                }
+                continue;
+            }
             queueCaption(speaker, std::move(localized), event.sequence, event.startedAt, event.durationMs, now);
         }
     }
@@ -217,7 +227,6 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
 
 void PoliceSubtitles::queueCaption(PoliceSpeaker speaker, DispatchText text, std::uint64_t sequence,
                                   ULONGLONG startedAt, std::uint32_t durationMs, ULONGLONG now) {
-    // 等待正常的播报延迟后再区分背景调度，避免警星晚一帧出现时漏掉第一句。
     const auto position = std::upper_bound(pending_.begin(), pending_.end(), startedAt,
         [](ULONGLONG start, const Caption& caption) { return start < caption.startedAt; });
     pending_.insert(position,
@@ -253,18 +262,6 @@ void PoliceSubtitles::showNextCaption(ULONGLONG now) {
     auto caption = std::move(pending_.front());
     pending_.pop_front();
     const auto duration = std::clamp<ULONGLONG>(caption.durationMs, 450, 11500);
-    // 任务开始并不代表最终混音可听。背景调度单独显示一条，不挤掉警员历史或阻塞后续通缉字幕。
-    if (caption.speaker == PoliceSpeaker::Dispatch && now >= pursuitUntil_ &&
-        ambientMode_ != AmbientDispatch::Normal) {
-        const bool dim = ambientMode_ == AmbientDispatch::Dim;
-        logCaptionEvent(caption.speaker, caption.sequence, caption.startedAt, now,
-                        dim ? "ambient-dim" : "ambient-hidden");
-        if (dim) {
-            ambient_ = std::move(caption);
-            ambientFadeAt_ = now + std::clamp<ULONGLONG>(duration, 2500, 5000);
-        }
-        return;
-    }
     historyFadeAt_ = std::max(historyFadeAt_, now + duration + QUIET_AFTER_PLAYBACK_MS);
     nextCaptionAt_ = now + MIN_CAPTION_INTERVAL_MS;
     std::move_backward(captions_.begin(), captions_.end() - 1, captions_.end());
@@ -294,19 +291,17 @@ void PoliceSubtitles::clear() {
 
 PoliceDisplay PoliceSubtitles::display(ULONGLONG now) const {
     PoliceDisplay result{};
-    if (now >= historyFadeAt_ + FADE_MS) {
-        if (ambientFadeAt_ && now < ambientFadeAt_ + AMBIENT_FADE_MS) {
-            const float fade = now <= ambientFadeAt_ ? 1.f :
-                1.f - static_cast<float>(now - ambientFadeAt_) / AMBIENT_FADE_MS;
-            result[0] = {ambient_.content.text.c_str(), AMBIENT_ALPHA * fade,
-                         ambient_.content.variables, PoliceSpeaker::Dispatch, true};
-        }
-        return result;
+    std::size_t visible = 0;
+    if (ambientFadeAt_ && now < ambientFadeAt_ + AMBIENT_FADE_MS) {
+        const float fade = now <= ambientFadeAt_ ? 1.f :
+            1.f - static_cast<float>(now - ambientFadeAt_) / AMBIENT_FADE_MS;
+        result[visible++] = {ambient_.content.text.c_str(), fade,
+                             {}, PoliceSpeaker::Dispatch, true, ambientAlpha_};
     }
+    if (now >= historyFadeAt_ + FADE_MS) return result;
 
     const float opacity = now < historyFadeAt_ ? 1.0f :
         1.0f - static_cast<float>(now - historyFadeAt_) / static_cast<float>(FADE_MS);
-    std::size_t visible = 0;
     for (std::size_t index = captions_.size(); index > 0; --index) {
         const auto& caption = captions_[index - 1];
         if (!caption.content.text.empty()) {

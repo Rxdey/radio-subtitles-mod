@@ -36,16 +36,24 @@ void checkPoliceLayout() {
     expect(captured.size() == 3 && (captured[0].color >> 8) == 0x8CCEFF &&
         (captured[1].color >> 8) == 0xFFB469 && (captured[2].color >> 8) == 0x77EDA1 &&
         captured[2].backgroundHeight == normal.backgroundHeight, "Dispatch, ground and air colors");
-    police[0].opacity = .38f;
-    police[0].subdued = true;
+    police[3] = police[2];
+    police[2] = police[1];
+    police[1] = police[0];
+    police[0].opacity = 1.f;
+    police[0].ambient = true;
     drawSubtitle(GetDesktopWindow(), {}, police, 1100);
-    const auto dim = captured.front();
-    expect(dim.size < normal.size && dim.backgroundHeight < normal.backgroundHeight &&
-        dim.right == normal.right && dim.backgroundLeft > normal.backgroundLeft &&
-        (dim.backgroundColor & 255) < (officer.backgroundColor & 255) &&
-        (dim.variableColor & 255) == (dim.color & 255), "Dimmed text, accents and background");
-    expect(std::abs(dim.top + dim.backgroundHeight * .5f - normal.top - normal.backgroundHeight * .5f) < .00001f,
-           "Stable vertical center");
+    expect(captured.size() == 4, "Ambient row plus full police history");
+    const auto ambient = captured.front();
+    expect(ambient.top + ambient.backgroundHeight < normal.top && captured[1].top == normal.top &&
+        captured[2].top == officer.top && ambient.right == normal.right, "Independent ambient position");
+    expect(ambient.color == 0xFFFFFFFF && ambient.backgroundColor == 127 &&
+        !ambient.variables.front().length, "White text over 50 percent black");
+    expect(std::abs(ambient.size - normal.size * .8f) < .00001f &&
+        ambient.backgroundHeight < normal.backgroundHeight, "Compact ambient row");
+    police[0].backgroundOpacity = 0.f;
+    drawSubtitle(GetDesktopWindow(), {}, police, 1150);
+    expect(captured.front().backgroundColor == 0 && captured.front().color == 0xFFFFFFFF,
+        "Transparent background keeps white text visible");
 }
 
 void checkLayout() {

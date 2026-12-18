@@ -11,7 +11,7 @@ namespace radio_subtitles::local {
 namespace {
 
 enum class Page { Main, Song, Subtitles, Keys };
-enum class Action { Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Keys, ReadOnly, Reload, Defaults, Probe, Output, Ambient };
+enum class Action { Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Keys, ReadOnly, Reload, Defaults, Probe, Output, AmbientOpacity };
 
 struct Entry {
     MenuRow row;
@@ -57,56 +57,62 @@ void message(std::wstring text) {
 std::vector<Entry> entries(const Snapshot& s) {
     const auto& v = s.options;
     std::vector<Entry> list;
-    auto add = [&](const wchar_t* title, Action action, std::wstring value = L"›", bool disabled = false) {
-        list.push_back({{title, std::move(value), disabled}, action});
+    auto add = [&](const wchar_t* title, Action action, const wchar_t* description, std::wstring value = L"›", bool disabled = false) {
+        list.push_back({{title, std::move(value), disabled, description}, action});
     };
-    auto flag = [&](const wchar_t* title, bool Settings::*field, bool disabled = false) {
-        list.push_back({{title, v.*field ? L"开" : L"关", disabled}, Action::Toggle, field});
+    auto flag = [&](const wchar_t* title, bool Settings::*field, const wchar_t* description, bool disabled = false) {
+        list.push_back({{title, v.*field ? L"开" : L"关", disabled, description}, Action::Toggle, field});
     };
-    constexpr std::array AMBIENT_LABELS{L"弱化", L"隐藏", L"正常"};
     switch (menu.page) {
     case Page::Main:
-        flag(L"启用自电台", &Settings::enabled);
-        add(L"电台名称", Action::Name, menu.naming ? menu.name + L"▏" : v.name);
-        add(L"播放顺序", Action::Random, v.random ? L"随机" : L"顺序");
-        add(L"播放音量", Action::Volume, L"‹  " + std::to_wstring(v.volume) + L"%  ›");
-        flag(L"切台后继续计时", &Settings::clock);
-        add(L"音乐目录", Action::Directory, v.folder.empty() ? L"选择文件夹" : v.folder.native(), s.scanning);
-        flag(L"包含子文件夹", &Settings::recursive, s.scanning);
+        flag(L"启用自电台", &Settings::enabled, L"在电台轮盘中加入播放本地音乐的自电台。");
+        add(L"电台名称", Action::Name, L"修改轮盘中的名称，可粘贴中文，按回车保存。", menu.naming ? menu.name + L"▏" : v.name);
+        add(L"播放顺序", Action::Random, L"随机打乱播放列表，顺序模式按文件路径播放。", v.random ? L"随机" : L"顺序");
+        add(L"播放音量", Action::Volume, L"只调节自电台音量，不影响游戏原版电台。", L"‹  " + std::to_wstring(v.volume) + L"%  ›");
+        flag(L"切台后继续计时", &Settings::clock, L"开启后切回时跟随电台进度，关闭后从离开处续播。");
+        add(L"音乐目录", Action::Directory, L"选择音乐所在的文件夹，选好后请手动扫描。", v.folder.empty() ? L"选择文件夹" : v.folder.native(), s.scanning);
+        flag(L"包含子文件夹", &Settings::recursive, L"扫描时也查找下级文件夹中的歌曲和歌词。", s.scanning);
         add(s.scanning ? L"取消扫描" : s.library->songs.empty() ? L"扫描" : L"重新扫描", Action::Scan,
+            s.scanning ? L"停止本次扫描，保留之前的曲库。" : L"更新曲库，添加或移除歌曲后请重新扫描。",
             s.scanning ? std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total)
                        : std::to_wstring(s.library->songs.size()) + L" 首");
-        add(L"重建索引", Action::Rebuild, L"›", s.scanning);
-        add(L"歌曲信息", Action::Song);
-        add(L"字幕显示", Action::Subtitles);
-        add(L"组合快捷键", Action::Keys);
+        add(L"重建索引", Action::Rebuild, L"忽略已有缓存，重新读取所有歌曲和歌词。", L"›", s.scanning);
+        add(L"歌曲信息", Action::Song, L"设置歌名、歌手和音质后缀的显示方式。");
+        add(L"字幕显示", Action::Subtitles, L"分别开关各类字幕，调整背景调度的显示效果。");
+        add(L"组合快捷键", Action::Keys, L"查看按键组合，修改配置文件后可在这里重新载入。");
 #ifndef RADIO_PUBLIC_BUILD
-        add(L"原生音源诊断", Action::Probe, probeActive() ? L"停止记录" : L"开始记录");
+        add(L"原生音源诊断", Action::Probe, L"记录原生混音日志，排查自电台无声或串台问题。", probeActive() ? L"停止记录" : L"开始记录");
 #endif
-        add(L"音频输出", Action::Output, v.nativeAudio ? L"游戏原生（需重启）" : L"独立播放");
-        flag(L"显示嗨土泥地俱乐部电台", &Settings::unlockClub);
-        add(L"恢复默认设置", Action::Defaults, menu.reset ? L"再次确认" : L"›", s.scanning);
+        add(L"音频输出", Action::Output, L"原生混音跟随游戏电台音量，启用后须重启游戏。", v.nativeAudio ? L"游戏原生（需重启）" : L"独立播放");
+        flag(L"显示嗨土泥地俱乐部电台", &Settings::unlockClub, L"在轮盘中显示隐藏的原版电台，可与自电台共存。");
+        add(L"恢复默认设置", Action::Defaults, L"再次确认后恢复默认值，保留音乐目录和快捷键。", menu.reset ? L"再次确认" : L"›", s.scanning);
         break;
     case Page::Song:
-        flag(L"从文件名解析歌名和歌手", &Settings::useFilename, s.scanning);
-        flag(L"歌手下划线转空格", &Settings::replaceUnderscore, !v.useFilename);
-        add(L"音质后缀", Action::Quality, QUALITY[static_cast<int>(v.quality)], !v.useFilename);
+        flag(L"从文件名解析歌名和歌手", &Settings::useFilename, L"按最后一个「 - 」拆分歌名和歌手，忽略音频标签。", s.scanning);
+        flag(L"歌手下划线转空格", &Settings::replaceUnderscore, L"将文件名中歌手部分的下划线显示为空格。", !v.useFilename);
+        add(L"音质后缀", Action::Quality, L"选择保留后缀、移除常见音质标记或最后一段。", QUALITY[static_cast<int>(v.quality)], !v.useFilename);
         break;
     case Page::Subtitles:
-        flag(L"全部字幕", &Settings::subtitles);
-        flag(L"原版歌词", &Settings::music, !v.subtitles);
-        flag(L"电台节目", &Settings::speech, !v.subtitles);
-        flag(L"播客", &Settings::podcast, !v.subtitles);
-        flag(L"自电台歌词", &Settings::localLyrics, !v.subtitles);
-        flag(L"警用无线电（实验）", &Settings::police, !v.subtitles);
-        add(L"非通缉调度", Action::Ambient, AMBIENT_LABELS.at(static_cast<int>(v.ambient)),
-            !v.subtitles || !v.police);
+        flag(L"全部字幕", &Settings::subtitles, L"控制本插件的所有字幕，不影响游戏自带字幕。");
+        flag(L"原版歌词", &Settings::music, L"显示原版电台歌曲的当前歌词和前后两句。", !v.subtitles);
+        flag(L"电台节目", &Settings::speech, L"显示原版电台主持人和节目对白的字幕。", !v.subtitles);
+        flag(L"播客", &Settings::podcast, L"显示点播节目的当前对白。", !v.subtitles);
+        flag(L"自电台歌词", &Settings::localLyrics, L"读取歌曲同目录下的同名 LRC 歌词文件。", !v.subtitles);
+        flag(L"警用无线电（实验）", &Settings::police, L"显示调度、警员和空警通报，可能漏报或误判。", !v.subtitles);
+        flag(L"背景调度", &Settings::ambient, L"在玩家通报上方单独显示最新一条其他警情。", !v.subtitles || !v.police);
+        add(L"背景调度不透明度", Action::AmbientOpacity, L"仅调节黑色底板，设为 0% 时仍保留白字。", L"‹  " + std::to_wstring(v.ambientOpacity) + L"%  ›",
+            !v.subtitles || !v.police || !v.ambient);
         break;
-    case Page::Keys:
+    case Page::Keys: {
+        constexpr std::array DESCRIPTIONS{
+            L"打开或关闭本设置面板。请在配置文件中改键。",
+            L"播放自电台上一首歌曲。请在配置文件中改键。",
+            L"播放自电台下一首歌曲。请在配置文件中改键。"};
         for (std::size_t i = 0; i < v.keys.size(); ++i)
-            add(BINDINGS[i], Action::ReadOnly, shortcutName(v.keys[i]));
-        add(L"重新载入全部配置", Action::Reload, L"›", s.scanning);
+            add(BINDINGS[i], Action::ReadOnly, DESCRIPTIONS.at(i), shortcutName(v.keys[i]));
+        add(L"重新载入全部配置", Action::Reload, L"读取手动修改的配置文件，更新设置和快捷键。", L"›", s.scanning);
         break;
+    }
     }
     return list;
 }
@@ -116,8 +122,8 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
     auto v = s.options;
     switch (item.action) {
     case Action::Toggle: v.*item.flag = !(v.*item.flag); break;
-    case Action::Ambient:
-        v.ambient = static_cast<AmbientDispatch>((static_cast<int>(v.ambient) + direction + 3) % 3);
+    case Action::AmbientOpacity:
+        v.ambientOpacity = std::clamp(v.ambientOpacity + direction * 5, 0, 100);
         break;
     case Action::Random: v.random = !v.random; break;
     case Action::Quality: v.quality = static_cast<QualityMode>((static_cast<int>(v.quality) + direction + 3) % 3); break;
@@ -228,7 +234,7 @@ void navigate(WORD combo, const Snapshot& s) {
     const bool left = key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT;
     if (!left && key != VK_RIGHT && key != VK_GAMEPAD_DPAD_RIGHT) return;
     if (item.action == Action::Toggle || item.action == Action::Volume ||
-        item.action == Action::Random || item.action == Action::Quality || item.action == Action::Ambient || item.action == Action::Output)
+        item.action == Action::Random || item.action == Action::Quality || item.action == Action::AmbientOpacity || item.action == Action::Output)
         activate(item, s, left ? -1 : 1);
 }
 
@@ -247,18 +253,20 @@ bool menuKeyPressed(WORD combo) {
 
 void render(HWND game, ULONGLONG now, const Snapshot& s) {
     std::vector<MenuRow> rows;
-    for (const auto& entry : entries(s)) rows.push_back(entry.row);
+    const auto list = entries(s);
+    const auto action = list.at(menu.selected).action;
+    for (const auto& entry : list) rows.push_back(entry.row);
     std::wstring status = std::to_wstring(s.library->songs.size()) + L" 首歌曲   ·   " +
         std::to_wstring(s.library->withLyrics) + L" 首有歌词   ·   设置自动保存";
     float progress = -1;
     if (s.scanning) {
         progress = s.progress.total ? float(s.progress.done) / float(s.progress.total) : 0;
         status = L"扫描中   " + std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total);
-    } else if (menu.page == Page::Main && menu.selected == 5 && !s.options.folder.empty())
+    } else if (action == Action::Directory && !s.options.folder.empty())
         status = s.options.folder.native();
-    if (menu.page == Page::Main && menu.selected == 13)
+    else if (action == Action::Output)
         status = s.options.nativeAudio ? nativeAudioStatus() : L"自电台使用独立音源，切换模式前请先换台";
-    if (menu.page == Page::Keys) status = L"快捷键只读 · self-radio/config.ini";
+    else if (menu.page == Page::Keys) status = L"快捷键只读 · self-radio/config.ini";
     if (menu.naming) status = L"输入名称或 Ctrl+V 粘贴中文，回车保存";
     if (now < menu.expires) status = menu.info;
     drawSettings(game, TITLES[static_cast<int>(menu.page)], rows, menu.selected, status,

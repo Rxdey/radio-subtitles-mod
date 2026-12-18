@@ -4,7 +4,7 @@
 
 ## 主插件和字幕表
 
-需要 Windows、PowerShell 7、Visual Studio 2022 Build Tools 的 x64 C++ 工具链、Windows SDK 和 sqlite3.exe。首次构建会下载固定版本的 stb_vorbis 和 MinHook 并校验 SHA-256，依赖缓存放在 `build` 目录。
+需要 Windows、PowerShell 7、Visual Studio 2022 Build Tools 的 x64 C++ 工具链、Windows SDK 和 sqlite3.exe。首次构建会下载固定版本的 stb_vorbis 和 MinHook 并校验 SHA-256，依赖缓存放在 `build/deps/`。开发版和发行版的编译文件分别写入 `build/dev/` 和 `build/release/`。
 
 从 [LocalizationPlus 发布页](https://github.com/liusihang/Veyra-LocalizationPlus/releases/tag/localizationplus-db-2026.12.7) 下载并解压 Radio 和 Music 数据包。默认在项目目录的同级目录查找这两个文件。
 
@@ -13,11 +13,11 @@ LocalizationPlus-Database-Radio-2026.12.7/GameSub/radio/subtitles.zh-Hans.sqlite
 LocalizationPlus-Database-Music-2026.12.7/GameSub/music/subtitles.zh-Hans.sqlite
 ```
 
-数据包放在其他位置时，可用 `-SubtitleDb` 和 `-MusicDb` 指定对应的 SQLite 文件。构建只读查询这两个库和各自目录下可选的 `tracks.sqlite`，将字幕与可用的歌名、演唱者、节目名和集数合并到 `build/radio-subtitles.tsv`。仓库里的 `data/spoken-track-map.tsv` 只存音轨映射和节目类型。
+数据包放在其他位置时，可用 `-SubtitleDb` 和 `-MusicDb` 指定对应的 SQLite 文件。构建只读查询这两个库和各自目录下可选的 `tracks.sqlite`，将字幕与可用的歌名、演唱者、节目名和集数合并到 当前构建目录下的 `radio-subtitles.tsv`。仓库里的 `data/spoken-track-map.tsv` 只存音轨映射和节目类型。
 
 ## 警员与空警回复
 
-下载 [LocalizationPlus 警用无线电工作表](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/raw/refs/heads/main/worksheets/translation-kit.police_unified.zip)，将 ZIP 原样放到 `build/veyra-sample/translation-kit.police_unified.zip`，或通过 `-PoliceKit` 指定 ZIP 路径。构建使用 Node.js 和 Windows 自带的 `tar.exe` 流式读取工作表，只输出匹配的中文译文到 `build/police-replies.tsv`。
+下载 [LocalizationPlus 警用无线电工作表](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/raw/refs/heads/main/worksheets/translation-kit.police_unified.zip)，将 ZIP 原样放到 `build/veyra-sample/translation-kit.police_unified.zip`，或通过 `-PoliceKit` 指定 ZIP 路径。构建使用 Node.js 和 Windows 自带的 `tar.exe` 流式读取工作表，只输出匹配的中文译文到 当前构建目录下的 `police-replies.tsv`。
 
 生成器用 `audio_<bank>_<stream>` 关联录音，要求唯一匹配、字幕从零开始，且结束时间与采样时长相差不超过 1 毫秒。重复、缺失、时长异常或标为 `Central/heli dispatch` 的条目保留摘要。运行时按相同编号和时长查表，角色仍由原有规则判定。更换旧版插件后需完整重启游戏，让驻留的音频模块加载新版事件接口。
 
@@ -31,24 +31,26 @@ LocalizationPlus-Database-Music-2026.12.7/GameSub/music/subtitles.zh-Hans.sqlite
 $game = 'D:\Games\GTA6'
 $work = 'D:\SixNG-work'
 sixng.exe audio audio --game $game --work $work --limit 1
-.\build.ps1 -Check -Game $game -AudioIndex (Join-Path $work 'index\audio_audio.json.gz') -ViceHookRoot 'D:\Games\Larp'
+.\build.ps1 -Check -Game $game -AudioIndex (Join-Path $work 'index\audio_audio.json.gz') -Release
 ```
 
-脚本只读访问游戏音频包。相同游戏版本可复用 `build/police-radio-diagnostics/` 内的指纹缓存，后续执行 `.\build.ps1 -Check -ViceHookRoot 'D:\Games\Larp'` 即可。从 v0.2.0 的旧指纹缓存升级，或修改音频来源、空警词条前缀、指纹生成规则后需重新传入 `-Game` 和 `-AudioIndex`。
+脚本只读访问游戏音频包。相同游戏版本可复用 `build/police-radio-diagnostics/` 内的指纹缓存，后续执行 `.\build.ps1 -Check -Release` 即可。从 v0.2.0 的旧指纹缓存升级，或修改音频来源、空警词条前缀、指纹生成规则后需重新传入 `-Game` 和 `-AudioIndex`。
 
-`-Check` 运行测试。`-ViceHookRoot` 从已有的 Larp 安装中读取兼容的 `bin/xinput1_4.dll` 和 `mods/ViceHook.dll`，生成 `build/radio-subtitles-v0.2.0-larp.zip`。省略此参数只构建开发版主插件及资源。Vodka 测试时只更新插件和资源，已有的 ViceHook 与加载器保持原样。脚本不会写入游戏目录。
+`-Check` 运行测试。`-Release` 关闭开发诊断并调用 `package.ps1`，生成 `dist/radio-subtitles-v<版本号>.zip` 及 `.sha256` 文件。版本号以仓库根目录的 `VERSION` 为准，加载提示和安装包共用该版本。发行包仅含插件、资源、说明和许可文件。构建不读取启动器目录，也不会修改游戏安装。
 
 ## 开发诊断
 
 **GitHub 发行包禁用警用采样和原生音源诊断。** 旧配置中的诊断开关不会生效，警用字幕仍可正常使用。
 
-开发者可省略 `-ViceHookRoot` 单独构建开发版。开发版默认不录制警用诊断样本。临时排查时，在 `[Diagnostics]` 下设置 `PoliceCapture=true` 并重载配置，保持字幕总开关和警用字幕开启。通缉自动采样包含前约 10 秒和结束后约 12 秒的指纹，也可以按 Ctrl+Shift+F4 手动采样 120 秒。详细日志写入 `mods/ViceHook.log`，可能占用较多空间，排查后请关闭。
+开发者可省略 `-Release` 单独构建开发版。开发版默认不录制警用诊断样本。临时排查时，在 `[Diagnostics]` 下设置 `PoliceCapture=true` 并重载配置，保持字幕总开关和警用字幕开启。通缉自动采样包含前约 10 秒和结束后约 12 秒的指纹，也可以按 Ctrl+Shift+F4 手动采样 120 秒。详细日志写入 `mods/ViceHook.log`，可能占用较多空间，排查后请关闭。
 
 ### 解码与混音观察
 
 仅开发版开启 `PoliceCapture` 后自动运行。升级时完整重启游戏。无需按采样键。插件对照游戏的 XApu 指令与返回结果，导入不兼容时跳过增强采样。混音观察复用自电台原生混音回调，需要已启用自电台并使用游戏原生输出。无需切到自电台。
 
 - 开发版在普通调度任务的更新回调里读取语音实例。`[PoliceVoice]` 用 `line + task + bound` 在本次会话中关联任务。`outer` 为任务返回值，`state` 为实例内部状态，`owner` 和 `extra` 是关联对象的匿名标记。只记录变化，未回调的中间状态可能缺失。
+- `[PoliceRoute]` 记录调度案件和命令参数。仅当 `linked=1` 且案件 ID 非负时进行比较。`[PolicePlayer]` 记录玩家默认案件槽的活跃 ID 和包含非活跃案件的查询结果。-1 表示无案件，-2 表示未知。报告取任务开始前 1500 毫秒内最近的同会话玩家记录。案件不同或缺少记录都不能证明静音。
+- `transition5` 记录观察到实例转入状态 5 的时间，附带原始 `flags` 和 `clockValue`。`subtitleMinusStage5Ms` 为字幕进入显示队列的时间减去该转换时间，负值代表字幕更早。状态 5 是否对应出声仍待验证。双声道同时尝试平面和交错布局，不以最终音量过滤字幕。
 - `ending` 记录结束请求参数 `reason`，仅在 `finished` 时将 `result` 当作实测结束结果。未确认、对象复用、超时或采样丢失不能推断静音。状态和结果的含义仍待实测，字幕触发逻辑保持不变。
 - 日志中 `[PoliceAudio]` 的 `source=officer` 跟踪已命中录音的确认包，包含地面警员和空警。`source=candidate` 在任务开始后的 0、250、650、1250、2000 毫秒分段采集，至 2600 毫秒结束，每段最多 4 条流。最多同时观察 4 条调度。`nearbySeq` 和 `ageMs` 表示参考任务与相对时间，`windows` 大于 1 表示多任务重叠。候选可能属于音乐、路人或其他声音。
 - `queued`、`decoded`、`slotMatch` 分别记录提交后、游戏取回结果、混音槽匹配时的毫秒计数。后两项为 0 表示未观察到。只比较左声道短片段的精确波形指纹，不保存 PCM。重采样、增益变化、采样窗口和槽位复用都会影响结果，不能据此断定是否可听。
@@ -56,7 +58,7 @@ sixng.exe audio audio --game $game --work $work --limit 1
 
 ### 翻译回放
 
-诊断期间未识别的调度文本按原文去重写入 `mods/dispatch-missing.tsv`，最多一万条。编辑此文件不会改变游戏译文。完成 `-Check` 构建后，可用 `.\build\check-police.exe 'D:\Games\Larp\mods\ViceHook.log'` 回放日志检查翻译。原生混音排查可在面板中手动开启「原生音源诊断」。
+诊断期间未识别的调度文本按原文去重写入 `mods/dispatch-missing.tsv`，最多一万条。编辑此文件不会改变游戏译文。完成 `-Check` 构建后，可用 `.\build\dev\check-police.exe 'D:\Games\Larp\mods\ViceHook.log'` 回放日志检查翻译。原生混音排查可在面板中手动开启「原生音源诊断」。
 
 ## 调度与录音回放
 

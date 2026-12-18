@@ -22,10 +22,11 @@ struct PoliceDisplayLine {
     float opacity = 0.0f;
     SubtitleTextRanges variables{};
     PoliceSpeaker speaker = PoliceSpeaker::Officer;
-    bool subdued = false;
+    bool ambient = false;
+    float backgroundOpacity = DEFAULT_AMBIENT_OPACITY / 100.f;
 };
 
-using PoliceDisplay = std::array<PoliceDisplayLine, 3>;
+using PoliceDisplay = std::array<PoliceDisplayLine, 4>;
 
 const char* policeCaptionFor(const char* name);
 DispatchText formatPoliceCaption(PoliceSpeaker speaker, DispatchText text);
@@ -33,7 +34,7 @@ DispatchText formatPoliceCaption(PoliceSpeaker speaker, DispatchText text);
 class PoliceSubtitles {
 public:
     void poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG resumeAfter, bool wanted,
-              AmbientDispatch mode = AmbientDispatch::Dim);
+              bool showAmbient = true, int ambientOpacity = DEFAULT_AMBIENT_OPACITY);
     void discardPending(const char* reason = "overlay-blocked");
     void clear();
     PoliceDisplay display(ULONGLONG now) const;
@@ -60,7 +61,7 @@ private:
     ULONGLONG pursuitUntil_ = 0;
     ULONGLONG historyFadeAt_ = 0;
     ULONGLONG nextCaptionAt_ = 0;
-    AmbientDispatch ambientMode_ = AmbientDispatch::Dim;
+    float ambientAlpha_ = DEFAULT_AMBIENT_OPACITY / 100.f;
     Caption ambient_{};
     ULONGLONG ambientFadeAt_ = 0;
     std::deque<Caption> pending_;

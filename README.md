@@ -1,35 +1,48 @@
 # GTA VI 自电台与无线电字幕
 
-用游戏电台轮盘播放本地音乐，在屏幕右侧查看歌词、节目对白和警用无线电字幕。字幕在本地匹配，无需麦克风、联网识别或额外播放器。插件只读游戏资源。
+在游戏电台轮盘里播放自己的音乐，在屏幕右侧查看歌词、电台节目对白和警用无线电的中文字幕。字幕在本地匹配，无需麦克风、联网识别或额外播放器。
 
-[下载最新版](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) · [自电台](#自电台) · [字幕](#字幕) · [常见问题](#常见问题) · [开发文档](https://github.com/Rxdey/radio-subtitles-mod/blob/main/DEVELOPMENT.md)
+[下载最新版](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) · [安装与升级](#安装与升级) · [自电台设置](#自电台设置) · [常见问题](#常见问题) · [开发文档](https://github.com/Rxdey/radio-subtitles-mod/blob/main/DEVELOPMENT.md)
 
-## 安装
+## 功能介绍
 
-适用于 **Windows x64**，ViceHook。实测游戏镜像为 Xbox Series 1.0.2.1。
+- **自电台**　在车里或戴着耳机时，从电台轮盘选择自己的曲库。支持随机或顺序播放、同名 LRC 歌词、自定义电台名称和图标。
+- **原版电台与播客**　歌曲显示曲名、歌手和滚动歌词，保留当前句及前后各一句。有双语数据时同时显示两种语言。电台节目和播客只显示当前对白。
+- **警用无线电**　在歌词上方显示调度中心、现场警员和空警的中文通报。其他警情单独显示，可独立关闭。
 
-| 启动器（实测版本） | ViceHook | 加载器位置                           | 插件位置 |
-| ------------------ | -------- | ------------------------------------ | -------- |
-| LarpCity 1.3.1     | 0.3.2    | `bin/xinput1_4.dll`                  | `mods/`  |
-| Vodka 0.7.1        | 0.3.5    | `xinput1_4.dll`，与 `vodka.exe` 同级 | `mods/`  |
+![游戏实景，屏幕右侧上方为警员与调度通报，下方为歌曲信息和歌词](docs/screenshots/ep_compressed.png)
 
-先退出游戏，从 [Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载以 `-larp.zip` 结尾的附件。**两个启动器共用其中的插件和字幕文件** 。
+### 警用无线电的显示方式
 
-### LarpCity
+警用字幕默认开启，日常追捕中已基本可用，仍属实验功能。
 
-1. 首次安装时将 ZIP 解压到包含 `bin` 和 `mods` 的启动器根目录，合并同名文件夹。包内已含 Larp 版 ViceHook。
-2. 如果已有可用的 ViceHook，保留现有两份 DLL，只更新下方列出的插件文件。若其他加载器已占用 `bin/xinput1_4.dll`，请先确认兼容性。
+| 通报                     | 显示方式                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------- |
+| 调度中心、现场警员、空警 | 分别用蓝色、橙色、绿色标识，共保留最近三条，随后淡出                                                     |
+| 背景调度                 | 非玩家案件的事件播报，游戏中听不见。在上方单独显示最新一条，使用小号白字和黑色底板，不占用追捕通报的位置 |
 
-### Vodka（伏特加）
+按 **Ctrl+Alt+7 → 字幕显示**，可单独关闭「警用无线电（实验）」或「背景调度」。黑色底板默认不透明度为 50%，调至 0% 仍保留白字。
 
-1. 在启动器中打开 **Mods → Open folder**，确认打开的是 `vodka.exe` 旁的 `mods`。如果已经能运行 ViceHook 模组，直接跳到第 3 步。
-2. 准备兼容的 [ViceHook](https://github.com/ACDevkit/vicehook/releases) 加载器和主库
-3. **只复制下方列出的插件文件**，保持目录结构。不要把 Larp 整合包里的 `bin` 或 `mods/ViceHook.dll` 覆盖到 Vodka。
-4. 返回启动器，确认原生模组已启用。避免在额外模组目录里再放一份相同的插件。
+部分警员可能只匹配到了事件摘要。
 
-### 插件文件与升级
+## 安装与升级
 
-以下路径均相对于启动器根目录。升级时退出游戏，覆盖下列文件，保留原有配置和歌曲索引。
+适用于 Windows x64，实测游戏版本为 Xbox Series 1.0.2.1。需要支持原生模组的启动器和 **ViceHook 0.10.1 或更高版本**。
+
+**发布包只提供本模组及配套资源**，包含字幕表和默认图标。启动器、ViceHook 和加载器需自行准备。已有符合要求的 ViceHook 可与其他模组共用。具体安装方式根据启动器说明进行。
+
+- 插件依赖　[ViceHook 下载](https://github.com/0x000NULL/vicehook/releases) · [ViceHook 安装说明](https://github.com/0x000NULL/vicehook/blob/main/docs/INSTALL.md)
+
+1. 完整退出游戏，确认已安装 ViceHook 并启用原生模组加载。
+2. 从 [Releases](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) 下载 `radio-subtitles-v版本号.zip`，解压到**启动器根目录**，合并已有的 `mods` 文件夹。
+3. 启动游戏。进入可操作画面后，看到插件版本和设置快捷键就表示加载成功。原版电台和警用字幕可直接使用，自电台首次使用需要扫描音乐。
+
+**升级**时同样退出游戏再覆盖安装。新版压缩包不含个人配置、曲库索引或自定义图标。跨版本更新后请完整重启游戏，按 Insert 无法替换已驻留的模块。
+
+<details>
+<summary>核对安装目录</summary>
+
+以下路径相对于启动器根目录。若已有 `mods` 文件夹，注意避免解压成 `mods/mods/`。
 
 ```text
 mods/
@@ -41,82 +54,79 @@ mods/
     └── default-logo.png
 ```
 
-跨版本升级必须完整重启游戏，按 Insert 无法替换已驻留的旧模块。
+旧版 `-larp.zip` 整合包可能附带依赖。已有 ViceHook 时，只复制上面列出的模组文件。
 
-**Ctrl+Alt+7** 打开设置。原版电台和警用字幕默认开启，自电台需要先扫描音乐。
+</details>
 
 ## 常用操作
 
-| 默认按键                | 操作                                         |
-| ----------------------- | -------------------------------------------- |
-| Ctrl+Alt+7（主键盘）    | 打开或关闭设置                               |
-| 方向键、回车、Esc       | 选择、调整、确认、返回。手柄可用十字键、A、B |
-| Ctrl+Alt+← / Ctrl+Alt+→ | 上一首 / 下一首                              |
+| 默认按键                | 操作                  |
+| ----------------------- | --------------------- |
+| Ctrl+Alt+7（主键盘）    | 打开或关闭设置        |
+| ↑ ↓ / ← →               | 选择项目 / 调整选项   |
+| Enter / Esc             | 确认 / 返回           |
+| Ctrl+Alt+← / Ctrl+Alt+→ | 自电台上一首 / 下一首 |
 
-## 自电台
+打开面板后也可用手柄十字键和 A、B 操作。选中设置项时，面板底部会显示说明。设置自动保存。
 
-1. 打开设置，在「音乐目录」选择文件夹，点「扫描」。默认包含子目录，关闭面板后扫描仍会继续。
-2. 收到完成通知后，从轮盘选择 **Self Radio**。在「电台名称」中可用 Ctrl+V 粘贴中文，回车保存。
-3. 插件启动时只读缓存。增删歌曲、修改标签或歌词、更换目录后手动「重新扫描」。需要完整复查时选「重建索引」。
+在「字幕显示」中可分别开关原版歌词、电台节目、播客、自电台歌词和警用无线电。「全部字幕」只控制本模组的字幕。
 
-支持 MP3、OGG（Vorbis）、FLAC、WAV、M4A、MP4、AAC 和 WMA。除 Vorbis 外，解码能力取决于 Windows Media Foundation。无法解码的歌曲会跳过。
+![自电台设置面板，底部显示当前选项的说明与操作提示](docs/screenshots/menu_compressed.png)
+
+_截图来自开发版。「原生音源诊断」仅供开发调试，发布版没有此项。_
+
+## 自电台设置
+
+### 第一次播放
+
+1. 按 **Ctrl+Alt+7**，在「音乐目录」选择存放歌曲的文件夹。
+2. 选择「扫描」。默认包含子文件夹，关闭面板后扫描仍会继续。
+3. 收到完成通知后，打开游戏电台轮盘，选择 **Self Radio**。
+
+插件启动时读取曲库缓存。增删歌曲、修改标签或歌词、更换目录后，请手动「重新扫描」。需要忽略缓存、重新读取全部文件时，选择「重建索引」。
+
+支持 MP3、OGG（Vorbis）、FLAC、WAV、M4A、MP4、AAC 和 WMA。除 Vorbis 外，解码能力取决于 Windows Media Foundation。无法解码的歌曲会自动跳过。
 
 ### 歌名、歌手和歌词
 
-文件名没有格式要求。默认读取音频标签，缺少标题时使用文件名，缺少歌手时留空。将 `夜曲.mp3` 和 `夜曲.lrc` 放在同一目录即可配对。同一时间戳的两行歌词支持双语显示。缺少或无法解析歌词时仍会播放歌曲并显示歌曲信息。
+**文件名没有格式要求。** 默认从音频标签读取歌名和歌手。缺少歌名时使用文件名，缺少歌手时留空。
+
+把 `夜曲.mp3` 和 `夜曲.lrc` 放在同一个文件夹即可配对。同一时间戳有两行歌词时支持双语显示。歌词缺失或解析失败不影响歌曲播放。
 
 <details>
-<summary>可选：按文件名解析规则</summary>
-QQ 音乐等
-下载时选择「包含歌词」及「歌名 - 歌手」命名格式后，可在「歌曲信息」开启「从文件名解析歌名和歌手」。此项默认关闭，开启后忽略音频标签。
+<summary>可选设置 · 从 QQ 音乐等播放器下载的文件名中提取歌名和歌手</summary>
+
+如果下载时选择了「包含歌词」和「歌名 - 歌手」命名格式(歌名在前)，可在「歌曲信息」中开启「从文件名解析歌名和歌手」。此选项默认关闭，开启后忽略音频标签。
+歌曲扫描会递归文件夹
 
 ```text
 夜曲 - 周杰伦_H.ogg
 夜曲 - 周杰伦_H.lrc
 ```
 
-插件按最后一个 `-` 拆分，两侧均有空格。上例显示歌名 **夜曲**，歌手 **周杰伦**。没有分隔符时只显示歌名。
+插件按最后一个两侧带空格的 `-` 拆分。按默认后缀规则，上例显示歌名「夜曲」、歌手「周杰伦」。没有分隔符时只显示歌名。
 
-- 音质后缀可选。默认 `known` 去掉末尾的 `_H`、`_HQ`、`_SQ`。`keep` 全部保留，`last` 去掉最后一个下划线及其后的非空内容，可能误删名字。
-- 「歌手下划线转空格」默认开启，可单独关闭。上述设置只影响显示，配对 LRC 时仍使用完整文件名。
+- **音质后缀**　默认移除末尾的 `_H`、`_HQ`、`_SQ`。也可全部保留，或移除最后一个下划线及其后的内容。后一种方式可能误删名字。
+- **歌手下划线转空格**　默认开启，可单独关闭。
+
+以上设置只影响显示，配对 LRC 时仍使用完整文件名。
 
 </details>
 
-### 播放与图标
+### 播放、名称和图标
 
 - **播放顺序**　默认随机，关闭随机后按路径排序。「切台后继续计时」默认开启，切回时跟随电台进度。关闭后可接着听。暂停和加载会冻结计时，单纯失焦不会。
 - **音频输出**　新安装默认使用游戏原生混音，可在游戏内调节电台音量。下车后如果车辆仍在播放，音乐继续，歌词收起。
 - **切换模式**　升级会保留已有设置。若要启用原生混音，先切到普通电台（避开 VCRR），再选择「音频输出 → 游戏原生」。**保存后必须完整重启游戏**，无需重新扫描。
+- **电台名称**　在「电台名称」中输入新名称，可用 Ctrl+V 粘贴中文，按回车保存。
 - **自定义图标**　将正方形 PNG 放到 `mods/self-radio/logo.png`，推荐 256 或 512 像素，最大 4096 像素。更换后重启游戏。保留 `default-logo.png` 作为默认图标。
 
-## 字幕
+## 配置与改键
 
-在「字幕显示」中可分别切换原版歌词、电台节目、播客、自电台歌词和警用无线电。关闭「全部字幕」会同时隐藏各类字幕。
-
-**原版电台**　音乐显示当前句及前后各一句，有双语数据时同步显示。节目和播客只显示当前对白。部分音轨没有匹配数据。菜单、地图和过场期间隐藏字幕。
-
-### 警用无线电（实验中，可单独关闭）
-
-默认开启。按 **Ctrl+Alt+7 → 字幕显示 → 警用无线电（实验）** 即可关闭，不影响音乐或其他字幕。
-
-最多保留最近三条。非通缉时默认弱化显示最近一条调度，也可在「非通缉调度」中选择隐藏或正常显示。
-
-警员和空警回复优先使用 `police-replies.tsv` 中的中文译文，部分包含警号。未找到对应译文或字幕表不可用时，方括号里的文字是事件摘要。旧版安装包若没有此表，仍按原版插件的方式显示摘要。
-
-**目前仍有漏报、漏译及身份误判。** 插件无法可靠区分当前案件与其他警情，也无法确认每条播报最终是否可听。录音转写、警号和翻译可能有误。
-
-## 常见问题
-
-| 现象                   | 检查方法                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| 设置和预览都打不开     | 确认启动器目录、ViceHook 版本及模组开关。查看 `mods/ViceHook.log` 是否有 `plugin radio-subtitles.asi loaded`        |
-| 看不到自电台           | 检查自电台是否开启、音乐目录是否与缓存一致、扫描是否完成。先切离 VCRR 再打开轮盘                                    |
-| 听到原台声音或没有声音 | 先切到其他电台，选择「音频输出 → 独立播放」，再切回自电台。同版本 Insert 重载后可能重新选歌                                                    |
-| 图标空白               | 检查 PNG 路径，完整重启。藏金窟电台已显示或其他模组占用同一图标槽时可能冲突                                         |
-| 需要迁移或备份         | 保留 `mods/self-radio/config.ini`、`mods/self-radio/logo.png` 和 `mods/self-radio.sqlite`。两个启动器各用自己的目录 |
+快捷键在 `mods/self-radio/config.ini` 的 `[Hotkeys]` 下修改。保存后用原快捷键打开「组合快捷键 → 重新载入全部配置」，或重启游戏。载入失败时保留原配置。
 
 <details>
-<summary>完整默认配置与改键规则</summary>
+<summary>默认配置与改键规则</summary>
 
 配置文件使用 UTF-8。首次运行会尝试导入旧版配置。图标路径可相对配置文件，也可用绝对路径，留空关闭图标。
 
@@ -147,7 +157,8 @@ Podcast=true
 Music=true
 SelfRadio=true
 Police=true
-AmbientDispatch=dim
+AmbientDispatch=true
+AmbientOpacity=50
 
 [Diagnostics]
 PoliceCapture=false
@@ -158,18 +169,33 @@ PreviousTrack=Ctrl+Alt+Left
 NextTrack=Ctrl+Alt+Right
 ```
 
-面板的「组合快捷键」只展示按键。修改配置后用原快捷键打开菜单，选择「组合快捷键 → 重新载入全部配置」，也可重启游戏。恢复默认设置会保留音乐目录和快捷键。保留三个按键条目，每项至少用一个修饰键（Ctrl、Alt、Shift）。主键可以用字母、数字、F1 至 F24、Left、Right、Up、Down、PageUp、PageDown、Home、End 或 NumPad0 至 NumPad9。禁止重复组合、Insert、Esc、Alt+F4、Ctrl+Shift+F2、Ctrl+Shift+F4。重新载入失败时保持原配置。
+三个快捷键都要保留，每项至少使用一个修饰键（Ctrl、Alt、Shift）。主键可用字母、数字、F1 至 F24、Left、Right、Up、Down、PageUp、PageDown、Home、End 或 NumPad0 至 NumPad9。
+
+不能设置重复组合，也不能使用 Insert、Esc、Alt+F4、Ctrl+Shift+F2、Ctrl+Shift+F4。恢复默认设置会保留音乐目录和快捷键。
 
 </details>
 
-## 参考项目与致谢
+## 常见问题
 
-| 项目                                                                                                                                                                                          | 用途                                                                            |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [Vodka](https://github.com/skuza-oss/vodka) · [LarpCity](https://github.com/larpcity/larp) · [ViceHook SDK](https://github.com/ACDevkit/vicehook/blob/larp-support/README.md#writing-plugins) | 运行环境、插件加载和游戏接口                                                    |
-| [Veyra LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus/releases/tag/localizationplus-db-2026.12.7)                                                                      | 原版 Radio 和 Music 字幕数据及节目元信息                                        |
-| [LocalizationPlus 翻译社区](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations) | 警用回复中文译文经筛选、重排，贡献者享有权利的部分按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 共享，第三方原始内容除外 |
-| [SixNG](https://github.com/holdmysocks/SixNG)                                                                                                                                                 | 游戏音频索引与资源核对                                                          |
-| [Our Radio v0.2.0](https://github.com/Salutatorian/our-radio/tree/v0.2.0)                                                                                                                     | 自电台轮盘布局参考                                                              |
-| [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) · [VI-Patch](https://github.com/ZiZc3/VI-Patch)                                                                        | 新增电台、图标纹理和原生混音方案参考                                            |
-| [stb_vorbis](https://github.com/nothings/stb/blob/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c) · [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4)                | 构建使用的 Vorbis 解码和函数挂钩组件，随插件保留 `radio-subtitles-licenses.txt` |
+| 现象                       | 检查方法                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 没有加载提示，设置也打不开 | 确认安装目录、ViceHook 版本和模组开关。检查 `mods/ViceHook.log` 是否有 `plugin radio-subtitles.asi loaded` |
+| 轮盘里看不到自电台         | 确认已启用自电台、选对音乐目录并完成扫描。先切离 VCRR，再打开轮盘                                          |
+| 听到原台声音或没有声音     | 先切到其他电台，选择「音频输出 → 独立播放」，再切回自电台                                                  |
+| 个别歌曲或节目没有字幕     | 部分原版音轨缺少匹配数据。自电台请检查同名 LRC 文件，更新后重新扫描                                        |
+| 图标空白                   | 检查 PNG 路径并完整重启。其他模组或已显示的藏金窟电台可能占用同一图标槽                                    |
+| 迁移或备份                 | 保留 `mods/self-radio/config.ini`、`mods/self-radio/logo.png` 和 `mods/self-radio.sqlite`                  |
+
+## 许可与致谢
+
+本项目原创代码采用 [MIT 许可](https://github.com/Rxdey/radio-subtitles-mod/blob/main/LICENSE)。第三方组件和字幕数据遵循各自的授权条款。
+
+| 项目                                                                                                                                                                           | 用途                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vodka](https://github.com/skuza-oss/vodka) · [LarpCity](https://github.com/larpcity/larp) · [ViceHook SDK](https://github.com/0x000NULL/vicehook)                             | 运行环境、插件加载和游戏接口                                                                                                                  |
+| [Veyra LocalizationPlus](https://github.com/liusihang/Veyra-LocalizationPlus/releases/tag/localizationplus-db-2026.12.7)                                                       | 原版 Radio 和 Music 字幕数据及节目元信息                                                                                                      |
+| [LocalizationPlus 翻译社区](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations)                                                                                  | 警用回复中文译文经筛选、重排，贡献者享有权利的部分按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 共享，第三方原始内容除外 |
+| [SixNG](https://github.com/holdmysocks/SixNG)                                                                                                                                  | 游戏音频索引与资源核对                                                                                                                        |
+| [Our Radio v0.2.0](https://github.com/Salutatorian/our-radio/tree/v0.2.0)                                                                                                      | 自电台轮盘布局参考                                                                                                                            |
+| [GTA VI Spotify Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) · [VI-Patch](https://github.com/ZiZc3/VI-Patch)                                                         | 新增电台、图标纹理和原生混音方案参考                                                                                                          |
+| [stb_vorbis](https://github.com/nothings/stb/blob/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c) · [MinHook 1.3.4](https://github.com/TsudaKageyu/minhook/tree/v1.3.4) | 构建使用的 Vorbis 解码和函数挂钩组件，随插件保留 `radio-subtitles-licenses.txt`                                                               |

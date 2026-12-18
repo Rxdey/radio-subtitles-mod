@@ -25,7 +25,7 @@ using ReadPoliceEvents = unsigned (WINAPI*)(std::uint64_t afterSequence, PoliceR
 inline constexpr char POLICE_WANTED_EXPORT[] = "reportPoliceRadioWanted";
 using ReportPoliceWanted = void (WINAPI*)(ULONGLONG now, BOOL wanted);
 
-inline constexpr char POLICE_DISPATCH_EVENT_EXPORT[] = "readPoliceDispatchEvents";
+inline constexpr char POLICE_DISPATCH_EVENT_EXPORT[] = "readPoliceDispatchEventsV2";
 inline constexpr std::size_t POLICE_DISPATCH_TEXT_BYTES = 1024;
 
 struct PoliceDispatchEvent {
@@ -33,6 +33,7 @@ struct PoliceDispatchEvent {
     ULONGLONG startedAt;
     std::uint32_t durationMs;
     std::array<char, POLICE_DISPATCH_TEXT_BYTES> text;
+    bool playerDispatch = false;
 };
 
 using ReadPoliceDispatchEvents = unsigned (WINAPI*)(

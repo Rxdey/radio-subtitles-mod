@@ -1,17 +1,14 @@
 # 使用明确的文件清单，避免把玩家配置、歌曲缓存及其他模组带入发行包。
-param([Parameter(Mandatory)][string]$ViceHookRoot)
+param()
 $ErrorActionPreference = 'Stop'
-$build = Join-Path $PSScriptRoot 'build'
+$build = Join-Path $PSScriptRoot 'build/release'
+$dist = Join-Path $PSScriptRoot 'dist'
 $files = [ordered]@{
-    'bin/xinput1_4.dll' = Join-Path $ViceHookRoot 'bin/xinput1_4.dll'
-    'mods/ViceHook.dll' = Join-Path $ViceHookRoot 'mods/ViceHook.dll'
     'mods/radio-subtitles.asi' = Join-Path $build 'radio-subtitles.asi'
     'mods/police-replies.tsv' = Join-Path $build 'police-replies.tsv'
     'mods/radio-subtitles.tsv' = Join-Path $build 'radio-subtitles.tsv'
     'mods/radio-subtitles-licenses.txt' = Join-Path $build 'radio-subtitles-licenses.txt'
     'mods/self-radio/default-logo.png' = Join-Path $build 'self-radio/logo.png'
-    'ViceHook-LICENSE.txt' = Join-Path $PSScriptRoot 'third-party/vicehook/LICENSE'
-    'ViceHook-NOTICE.md' = Join-Path $PSScriptRoot 'third-party/vicehook/NOTICE.md'
     'radio-subtitles-LICENSE.txt' = Join-Path $PSScriptRoot 'LICENSE'
     'radio-subtitles-README.md' = Join-Path $PSScriptRoot 'README.md'
 }
@@ -20,9 +17,14 @@ foreach ($source in $files.Values) {
 }
 $binary = [System.Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($files['mods/radio-subtitles.asi']))
 if (!$binary.Contains('radioSubtitlesCaptureDisabledV1') -or $binary.Contains('Probe station=') -or $binary.Contains('active subtitle %d')) {
-    throw 'Refusing to package a development build. Run build.ps1 -ViceHookRoot with the Larp directory.'
+    throw 'Refusing to package a development build. Run build.ps1 -Release.'
 }
-$dest = Join-Path $build 'radio-subtitles-v0.2.0-larp.zip'
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or !$binary.Contains("Radio Subtitles v$version ")) {
+    throw 'Version mismatch. Rebuild with build.ps1 -Release.'
+}
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
+$dest = Join-Path $dist "radio-subtitles-v$version.zip"
 $temp = "$dest.$([guid]::NewGuid()).tmp"
 try {
     $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
@@ -34,6 +36,8 @@ try {
         $zip.Dispose()
     }
     [System.IO.File]::Move($temp, $dest, $true)
+    $digest = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath "$dest.sha256" -Value "$digest  $([IO.Path]::GetFileName($dest))" -Encoding ASCII
     Write-Output "Packaged $dest"
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -ErrorAction Stop }

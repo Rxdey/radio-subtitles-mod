@@ -34,6 +34,7 @@ constexpr float POLICE_RIGHT_X = 0.973f;
 constexpr float POLICE_PAD_X = 0.008f;
 constexpr float POLICE_CENTER_Y = 0.366f;
 constexpr float AMBIENT_SCALE = 0.80f;
+constexpr float AMBIENT_CENTER_Y = POLICE_CENTER_Y - 0.032f;
 constexpr float POLICE_RECT_HEIGHT = 0.022f;
 constexpr float POLICE_ROW_STEP = 0.024f;
 constexpr float POLICE_SIZE = 0.0135f;
@@ -204,27 +205,30 @@ float policeTextWidth(const char* text) {
 }
 
 void drawPolice(std::vector<SubtitleDraw>& draws, const PoliceDisplay& police, float aspect, float height) {
+    std::size_t playerRow = 0;
     for (std::size_t index = 0; index < police.size() && police[index].text; ++index) {
         const auto& line = police[index];
         const auto alpha = static_cast<std::uint32_t>(line.opacity * 255.0f);
         if (!alpha) continue;
-        // 弱化只由消息类型决定，正常字幕淡出时不改变大小。所有背景保持右边缘对齐。
-        const float scale = line.subdued ? AMBIENT_SCALE : 1.f;
+        // 背景行固定在三条玩家通报上方，出现和淡出都不移动玩家通报。
+        const float scale = line.ambient ? AMBIENT_SCALE : 1.f;
         const float pad = POLICE_PAD_X * aspect * scale;
         const float width = std::max(0.01f, policeTextWidth(line.text) * aspect);
         const float size = std::max(6.f / height, std::min(POLICE_SIZE * scale, POLICE_LINE_WIDTH * scale / width));
         const float rectHeight = std::max(POLICE_RECT_HEIGHT * scale, size * 1.55f);
-        const float center = POLICE_CENTER_Y + static_cast<float>(index) * POLICE_ROW_STEP;
+        const float center = line.ambient ? AMBIENT_CENTER_Y :
+            POLICE_CENTER_Y + static_cast<float>(playerRow++) * POLICE_ROW_STEP;
         const float right = POLICE_RIGHT_X + POLICE_PAD_X * aspect;
         const bool officer = line.speaker == PoliceSpeaker::Officer;
         const bool air = line.speaker == PoliceSpeaker::Air;
-        const auto color = air ? POLICE_AIR_COLOR : officer ? POLICE_OFFICER_COLOR : POLICE_DISPATCH_COLOR;
+        const auto color = line.ambient ? 0xFFFFFF00u : air ? POLICE_AIR_COLOR : officer ? POLICE_OFFICER_COLOR : POLICE_DISPATCH_COLOR;
         SubtitleDraw row{line.text, right, center - rectHeight * .5f, size, color | alpha};
         row.backgroundLeft = right - width * size - 2 * pad;
         row.backgroundHeight = rectHeight;
-        row.backgroundColor = POLICE_BACKGROUND |
-            static_cast<std::uint32_t>(line.opacity * (line.subdued ? 104.f : 164.f));
-        if (line.variables.front().length) {
+        // 不透明度设置只作用于黑底，淡出动画仍同时作用于文字和底板。
+        row.backgroundColor = line.ambient ? static_cast<std::uint32_t>(line.backgroundOpacity * line.opacity * 255.f) :
+            (POLICE_BACKGROUND | static_cast<std::uint32_t>(line.opacity * 164.f));
+        if (!line.ambient && line.variables.front().length) {
             row.variables = line.variables;
             row.variableColor = (air ? POLICE_AIR_VARIABLE_COLOR :
                 officer ? POLICE_OFFICER_VARIABLE_COLOR : POLICE_DISPATCH_VARIABLE_COLOR) | alpha;

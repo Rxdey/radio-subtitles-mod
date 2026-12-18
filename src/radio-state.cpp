@@ -1,4 +1,6 @@
 #include "radio-state.h"
+#include "police-runtime.h"
+#include <cstdio>
 #include "vicehook-api.h"
 
 #include <array>
@@ -268,6 +270,44 @@ bool playbackPaused(std::uintptr_t gameBase, const char* viewReason) {
     return false;
 }
 
+#ifndef RADIO_PUBLIC_BUILD
+// 在脚本线程读取两槽角色引用。只观察默认案件槽，不能据此排除其他可听案件。
+static void logPlayerCase(const std::array<std::uint64_t, 2>& ped, unsigned level) {
+    constexpr std::uint64_t INCIDENT_FOR_PED = 0xC6083B9EAAA46238;
+    static const bool supported = nativeExists(INCIDENT_FOR_PED);
+    static ULONGLONG last{};
+    static int previousActive = -2, previousInclusive = -2;
+    static unsigned previousLevel = UINT_MAX;
+    if (!supported) {
+        if (!last) logLine("[PolicePlayer] Incident native unavailable.");
+        last = 1;
+        return;
+    }
+    const auto readId = [&](bool includeInactive) {
+        nativeInit(INCIDENT_FOR_PED);
+        nativePush64(ped[0]);
+        nativePush64(ped[1]);
+        nativePush64(0);
+        nativePush64(includeInactive ? 1 : 0);
+        const auto* result = nativeCall();
+        if (!result) { logLine("[PolicePlayer] Incident query failed."); return -2; }
+        return static_cast<int>(result[0]);
+    };
+    const int active = readId(false), inclusive = readId(true);
+    const auto now = GetTickCount64();
+    if (active == previousActive && inclusive == previousInclusive && level == previousLevel &&
+        now - last < 1000) return;
+    char msg[144]{};
+    std::snprintf(msg, sizeof(msg), "[PolicePlayer] tick=%llu active=%d inclusive=%d stars=%u",
+                  now, active, inclusive, level);
+    logLine(msg);
+    previousActive = active;
+    previousInclusive = inclusive;
+    previousLevel = level;
+    last = now;
+}
+#endif
+
 bool isLocalPlayerWanted() {
     static const bool available = [] {
         const bool supported = nativeExists(PLAYER_PED_ID) && nativeExists(GET_PLAYER_WANTED_LEVEL);
@@ -288,6 +328,9 @@ bool isLocalPlayerWanted() {
     nativePush64(player[0]);
     nativePush64(player[1]);
     const auto level = static_cast<std::uint32_t>(nativeCall()[0]);
+#ifndef RADIO_PUBLIC_BUILD
+    if (police_runtime::diagnostics()) logPlayerCase(player, level);
+#endif
     return level >= 1 && level <= 6;
 }
 
