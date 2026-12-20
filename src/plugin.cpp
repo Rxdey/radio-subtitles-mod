@@ -200,7 +200,7 @@ void runSubtitles() {
     auto policeMode = police_runtime::Mode::Off;
     bool policeInitialized = false;
     ULONGLONG policeResume = 0;
-    bool tuned = false;
+    bool wheelPlaying = false;
     ULONGLONG nextLocal = 0;
     while (true) {
         const ULONGLONG now = GetTickCount64();
@@ -234,7 +234,7 @@ void runSubtitles() {
             }
             const bool paused = radio_subtitles::playbackPaused(gameBase, reason);
             const auto wheel = local::updateWheel(gameBase, available, options, local::currentPlayback(), paused);
-            tuned = wheel.tuned;
+            wheelPlaying = wheel.tuned;
             local::updateLocalRadio(now, wheel, paused);
             // 等待前台游戏画面稳定，避免提示在加载画面或菜单中消失。
             if (announcePending) {
@@ -247,7 +247,7 @@ void runSubtitles() {
                 }
             }
 #ifndef RADIO_PUBLIC_BUILD
-            local::pollRadioProbe(gameBase, now, tuned, paused);
+            local::pollRadioProbe(gameBase, now, wheel.tuned, paused);
 #endif
         }
         const std::string_view block = reason ? reason : "";
@@ -287,6 +287,8 @@ void runSubtitles() {
                 police.poll(gameBase, now, (std::max)(resumeAfter, policeResume),
                             radio_subtitles::isLocalPlayerWanted(), options.ambient, options.ambientOpacity);
             }
+            const bool tuned = wheelPlaying && radio_subtitles::allowLocalCaptions(
+                radio_subtitles::vehicleRadioState(), local::STATION_ID);
             auto radio = tuned ? radio_subtitles::RadioSnapshot{} : radio_subtitles::readRadioSnapshot();
             // 下车瞬间游戏接口仍可能返回克隆模板的曲目，不能显示成原版歌词。
             if (radio.stationHash == local::STATION_ID) radio = {};

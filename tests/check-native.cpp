@@ -99,6 +99,13 @@ struct Fixture {
 
 void checkExterior(Fixture& f, std::uintptr_t clone, MixerStream& stream) {
     using radio_subtitles::VehicleRadio;
+    using radio_subtitles::allowLocalCaptions;
+    check(!allowLocalCaptions({VehicleRadio::Off, {10, 11}}, STATION_ID), "off with stale playing voice");
+    check(!allowLocalCaptions({VehicleRadio::On, {10, 11}, 5, THRILLBILLY}, STATION_ID), "foreign station captions");
+    check(allowLocalCaptions({VehicleRadio::OnFoot}, STATION_ID), "headphones");
+    check(allowLocalCaptions({VehicleRadio::Unknown}, STATION_ID), "unknown vehicle fallback");
+    check(allowLocalCaptions({VehicleRadio::On, {10, 11}, 22, 0}, STATION_ID), "vehicle slot handoff");
+    check(allowLocalCaptions({VehicleRadio::On, {10, 11}, 22, STATION_ID}, STATION_ID), "self captions");
     VehiclePlayback car;
     auto poll = [&](VehicleRadio vehicle, ULONGLONG now) {
         const auto result = f.sync();

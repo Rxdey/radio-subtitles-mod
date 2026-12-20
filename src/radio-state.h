@@ -23,6 +23,12 @@ struct VehicleSnapshot {
     std::uint32_t index = 0xff;
     std::uint32_t stationHash{};
 };
+// 车载电台关台或换台后，轮盘可能仍保留自电台音源。只修正字幕，不中断音频交接。
+inline bool allowLocalCaptions(const VehicleSnapshot& car, std::uint32_t localStation) {
+    if (car.state == VehicleRadio::Off) return false;
+    return car.state != VehicleRadio::On || !car.stationHash || car.stationHash == localStation;
+}
+
 VehicleSnapshot vehicleRadioState();
 bool canReadRadio();
 bool isLocalPlayerWanted();
