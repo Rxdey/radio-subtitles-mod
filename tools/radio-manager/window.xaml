@@ -1,0 +1,249 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="自电台 · Radio Manager" Width="1300" Height="900" MinWidth="980" MinHeight="600" Background="#F5F7F8" Foreground="#23233B" FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="#EBECF4"/><Setter Property="Foreground" Value="#464960"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Padding" Value="15,8"/><Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}" x:Name="Bg"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bg" Property="Opacity" Value="0.78"/></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Bg" Property="Opacity" Value=".55"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bg" Property="Opacity" Value=".38"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Accent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="#6454D9"/><Setter Property="Foreground" Value="White"/></Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="10,7"/><Setter Property="BorderBrush" Value="#DFE2EB"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6"><ScrollViewer x:Name="PART_ContentHost"/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="#6454D9"/></Trigger>
+    <Trigger Property="IsReadOnly" Value="True"><Setter Property="Background" Value="#F5F6FA"/><Setter Property="Foreground" Value="#455C66"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBoxItem"><Setter Property="Padding" Value="10,7"/><Setter Property="Template"><Setter.Value>
+   <ControlTemplate TargetType="ComboBoxItem"><Border x:Name="row" CornerRadius="5" Padding="{TemplateBinding Padding}" Background="Transparent"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="row" Property="Background" Value="#EFEFFD"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter></Style>
+  <Style TargetType="ComboBox">
+   <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+   <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+   <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></Setter.Value></Setter>
+   <Setter Property="MaxDropDownHeight" Value="320"/><Setter Property="Height" Value="36"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid>
+     <ToggleButton Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" ClickMode="Press">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+       <Border x:Name="outline" Background="White" BorderBrush="#DFE2EB" BorderThickness="1" CornerRadius="8"><Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,13,0" Stroke="#74788E" StrokeThickness="1.6" Data="M0,0 L4,4 8,0"/></Border>
+       <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="outline" Property="BorderBrush" Value="#8073DF"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <ContentPresenter x:Name="value" IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0,31,0" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+     <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" VerticalContentAlignment="Center" Margin="3,2,29,2" Padding="8,0" Background="Transparent" BorderBrush="Transparent" Style="{x:Null}"/>
+     <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+      <Border Background="White" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxWidth="720" MaxHeight="{TemplateBinding MaxDropDownHeight}" CornerRadius="8" Padding="4" BorderThickness="1" BorderBrush="#DADCE9">
+       <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+      </Border>
+     </Popup>
+    </Grid>
+    <ControlTemplate.Triggers><Trigger Property="IsEditable" Value="True"><Setter TargetName="value" Property="Visibility" Value="Hidden"/><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <StackPanel Orientation="Horizontal" Background="Transparent">
+     <Border x:Name="tick" Width="16" Height="16" CornerRadius="5" BorderThickness="1" BorderBrush="#C3C7D7" Background="White">
+      <Path x:Name="mark" Visibility="Hidden" StrokeThickness="1.8" Stroke="White" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M0,4 L3,7 9,0" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <ContentPresenter VerticalAlignment="Center" Margin="7,0,0,0"/>
+    </StackPanel>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="tick" Property="Background" Value="#6554D9"/><Setter TargetName="tick" Property="BorderBrush" Value="#6554D9"/><Setter TargetName="mark" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tick" Property="BorderBrush" Value="#7668D9"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Background" Value="Transparent"/><Setter Property="Padding" Value="11,7"/><Setter Property="FontSize" Value="13"/></Style>
+  <Style x:Key="Label" TargetType="TextBlock"><Setter Property="Margin" Value="0,17,0,7"/><Setter Property="Foreground" Value="#525469"/><Setter Property="FontSize" Value="13"/></Style>
+  <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="Foreground" Value="#777B92"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+
+  <Style x:Key="Nav" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#51536A"/><Setter Property="Margin" Value="0,2"/><Setter Property="Height" Value="42"/>
+  </Style>
+  <Style TargetType="ListBox"><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/>
+   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  </Style>
+  <Style TargetType="ListBoxItem"><Setter Property="Template"><Setter.Value>
+   <ControlTemplate TargetType="ListBoxItem"><Border x:Name="Tile" Background="Transparent" CornerRadius="8" Padding="12,7" Margin="0,0"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="#F5F5FC"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter TargetName="Tile" Property="Background" Value="#EEECFF"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter></Style>
+
+ </Window.Resources>
+ <DockPanel Background="#F5F6FA">
+  <Border DockPanel.Dock="Bottom" Background="#171928" Padding="25,14">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="24,0,0,0">
+     <TextBlock Foreground="#B1B6CA" FontSize="12" Text="播放器音量" Margin="0,0,0,3"/><Slider Width="120" x:Name="Volume" Maximum="100" Value="35"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+     <Button x:Name="Prev" Content="❮" ToolTip="上一台" Background="#2A2D42" Foreground="#F3F8F8"/>
+     <Button x:Name="Play" Background="#9182FA" Foreground="#FFFFFF" FontWeight="SemiBold" Width="100" Height="40" Content="▶   播放" Margin="8,0"/>
+     <Button x:Name="Next" Content="❯" ToolTip="下一台" Background="#2A2D42" Foreground="#F3F8F8"/>
+    </StackPanel>
+    <Border DockPanel.Dock="Left" Background="#373757" Width="44" Height="44" CornerRadius="10" Margin="0,0,14,0">
+     <Path Stroke="#B3A7FF" StrokeThickness="2.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,9 v6 M6,3 v18 M11,7 v10 M16,1 v22 M21,9 v6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0"><TextBlock Foreground="White" FontWeight="SemiBold" x:Name="Playing" FontSize="16" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Foreground="#B1B6CA" Margin="0,4,0,0" FontSize="13" x:Name="Status" TextTrimming="CharacterEllipsis"/></StackPanel>
+   </DockPanel>
+  </Border>
+  <Border x:Name="Sidebar" DockPanel.Dock="Left" Width="212" Background="#FFFFFF" BorderThickness="0,0,1,0" BorderBrush="#EBEBF4" Padding="15,24,15,17">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Top">
+     <StackPanel Orientation="Horizontal" Margin="9,0,0,26">
+      <Border Width="37" Height="37" CornerRadius="10" Background="#6454D9">
+       <Path Stroke="#FFFFFF" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M1,10 v4 M6,6 v12 M11,1 v22 M16,5 v14 M21,9 v6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <StackPanel Margin="11,0,0,0"><TextBlock Foreground="#202039" Text="自电台" FontSize="17" FontWeight="Bold"/><TextBlock Text="RADIO MANAGER" FontSize="11" Foreground="#8A8EA2" FontFamily="Segoe UI" FontWeight="SemiBold"/></StackPanel>
+     </StackPanel>
+     <Button x:Name="Discover" Style="{StaticResource Nav}" FontSize="14"><StackPanel Width="142" Orientation="Horizontal"><Path Width="22" Height="21" StrokeThickness="1.6" StrokeLineJoin="Round" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10,1 A9,9 0 1 1 9.99,1 M14,6 L11.3,11.3 6,14 8.7,8.7 Z"/><TextBlock Text="发现电台" Margin="12,0,0,0"/></StackPanel></Button>
+     <Button x:Name="Library" Style="{StaticResource Nav}" FontSize="14"><StackPanel Width="142" Orientation="Horizontal"><Path Width="22" Height="21" StrokeThickness="1.6" StrokeLineJoin="Round" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10,17 L3,10 C-3,3 6,-1 10,5 C14,-1 23,3 17,10 Z"/><TextBlock Text="全部收藏" Margin="12,0,0,0"/></StackPanel></Button>
+     <Button x:Name="History" Style="{StaticResource Nav}" FontSize="14"><StackPanel Width="142" Orientation="Horizontal"><Path Width="22" Height="21" StrokeThickness="1.6" StrokeLineJoin="Round" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M10,1 A9,9 0 1 1 9.99,1 M10,5 L10,10 14,12"/><TextBlock Text="最近播放" Margin="12,0,0,0"/></StackPanel></Button>
+     <Border Height="1" Background="#EBECF4" Margin="5,18"/>
+     <DockPanel Margin="10,0,4,10"><Button DockPanel.Dock="Right" Content="＋" x:Name="NewGroup" Padding="6,3" Foreground="#6454D9" Background="#F1F0FA" ToolTip="新建分组"/><TextBlock Text="我的分组" Foreground="#838598" VerticalAlignment="Center" FontSize="12"/></DockPanel>
+    </StackPanel>
+    <Button DockPanel.Dock="Bottom" x:Name="Settings" Style="{StaticResource Nav}" FontSize="14"><StackPanel Width="142" Orientation="Horizontal"><Path Width="22" Height="21" StrokeThickness="1.6" StrokeLineJoin="Round" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M1,5 L5,5 M10,5 L19,5 M1,15 L10,15 M15,15 L19,15 M7.5,2.5 A2.5,2.5 0 1 1 7.49,2.5 M12.5,12.5 A2.5,2.5 0 1 1 12.49,12.5"/><TextBlock Text="全局设置" Margin="12,0,0,0"/></StackPanel></Button>
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Groups"/></ScrollViewer>
+   </DockPanel>
+  </Border>
+  <Grid Margin="28,24,28,16">
+   <DockPanel x:Name="Home">
+    <DockPanel x:Name="HeadBar" DockPanel.Dock="Top" Margin="0,0,0,15">
+     <Button DockPanel.Dock="Right" x:Name="Add" Content="＋  添加电台" Style="{StaticResource Accent}" Padding="15,10"/>
+     <Button DockPanel.Dock="Right" x:Name="Rename" Content="管理分组" Margin="0,0,10,0" Padding="13,10"/>
+     <StackPanel><TextBlock FontSize="25" FontWeight="Bold" x:Name="Heading" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="Sub" Style="{StaticResource Hint}" Margin="0,5,0,0"/></StackPanel>
+    </DockPanel>
+    <DockPanel x:Name="SearchBar" DockPanel.Dock="Top" Margin="0,0,0,10">
+     <Button DockPanel.Dock="Right" x:Name="Refresh" Content="↻  刷新" Padding="14,9" Margin="9,0,0,0" ToolTip="清除全部发现列表缓存，重新加载当前页"/>
+     <Button DockPanel.Dock="Right" x:Name="Search" Content="搜索" Padding="19,9" Background="#EAE7FF" Foreground="#5848BF" Margin="9,0,0,0"/>
+     <Button DockPanel.Dock="Right" x:Name="ResetSearch" Content="重置" Style="{StaticResource Quiet}" Margin="5,0,0,0" ToolTip="清空搜索及筛选"/>
+     <Button DockPanel.Dock="Right" x:Name="ApplySort" Content="设为切台顺序" Margin="8,0,0,0" ToolTip="保存当前列表顺序，未显示的频道保持原位置"/>
+     <ComboBox x:Name="Sort" DockPanel.Dock="Right" Margin="10,0,0,0" Width="132" ToolTip="排列当前列表"/>
+     <Grid><TextBox x:Name="Query" Height="36" Padding="38,6,10,6"/>
+      <Path Margin="13,0,0,0" Stroke="#9092A7" HorizontalAlignment="Left" VerticalAlignment="Center" StrokeThickness="1.6" Data="M6,0 A6,6 0 1 1 5.99,0 M10,10 L15,15"/>
+      <TextBlock Text="搜索电台" IsHitTestVisible="False" VerticalAlignment="Center" Margin="38,0" Foreground="#9296A9"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=Query}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid>
+    </DockPanel>
+    <Grid DockPanel.Dock="Top" x:Name="Filters" Margin="0,0,0,13">
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <ComboBox x:Name="Country" ToolTip="国家或地区" Margin="0,0,9,0"/>
+     <ComboBox Grid.Column="1" x:Name="Category" IsEditable="True" ToolTip="选择或输入分类标签" Margin="0,0,9,0"/>
+     <ComboBox Grid.Column="2" x:Name="Language" IsEditable="True" ToolTip="选择或输入语言" Margin="0,0,9,0"/>
+     <CheckBox x:Name="Supported" Grid.Column="3" VerticalAlignment="Center" Content="仅常用格式" ToolTip="MP3、AAC、HLS。实际可用性请试听。"/>
+    </Grid>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="Batch">
+     <Button x:Name="CheckList" DockPanel.Dock="Right" Content="检测连接" Margin="8,0,0,0" ToolTip="检测当前列表全部频道，包括停用项。跳过 30 分钟内成功的连接。"/>
+     <Button x:Name="BatchMove" DockPanel.Dock="Right" Content="批量管理" Foreground="#5541C4" Background="#EAE7FF" ToolTip="选择多个电台，移动分组或删除"/>
+     <StackPanel Orientation="Horizontal">
+      <TextBlock Text="游戏内" VerticalAlignment="Center" Foreground="#818399" Margin="3,0,9,0"/><Button x:Name="All" Content="全部启用" Style="{StaticResource Quiet}"/>
+      <Button x:Name="None" Content="全部停用" Style="{StaticResource Quiet}"/><Button x:Name="Invert" Content="反选" Style="{StaticResource Quiet}"/>
+     </StackPanel>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Top" x:Name="MoveBar" Visibility="Collapsed" Margin="0,0,0,9">
+     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+      <Button x:Name="MoveConfirm" Content="移动" Style="{StaticResource Accent}"/>
+      <Button x:Name="BatchDelete" Content="删除" Margin="10,0,4,0" Background="#FFE9E8" Foreground="#B13B46"/>
+      <Button x:Name="MoveCancel" Content="退出" Style="{StaticResource Quiet}"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal"><Button x:Name="PickAll" Content="全选当前"/><Button x:Name="PickNone" Content="清空" Margin="6,0,12,0"/><TextBlock x:Name="PickCount" VerticalAlignment="Center" Margin="0,0,10,0"/><ComboBox x:Name="MoveTarget" Width="162" IsEditable="True" IsTextSearchEnabled="False" ToolTip="选择或输入分组名称"/></StackPanel>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+     <StackPanel x:Name="CheckProgress" Visibility="Collapsed" Orientation="Horizontal" DockPanel.Dock="Right">
+      <ProgressBar x:Name="CheckBar" Width="105" Height="5" Foreground="#6955DC" Background="#E1DFF2" BorderThickness="0"/>
+      <Button x:Name="CancelChecks" Content="取消检测" Margin="10,0,0,0" Padding="10,5"/>
+     </StackPanel>
+     <StackPanel x:Name="Pages" DockPanel.Dock="Right" Orientation="Horizontal">
+      <Button x:Name="FirstPage" Content="首页" Padding="10,6" Margin="0,0,5,0"/>
+      <Button x:Name="BackPage" Content="‹" FontSize="18" Width="30" Height="30" Padding="0" ToolTip="上一页"/>
+      <StackPanel x:Name="PageNumbers" Orientation="Horizontal" Margin="4,0"/>
+      <Button x:Name="Forward" Content="›" FontSize="18" Width="30" Height="30" Padding="0" ToolTip="下一页"/>
+      <TextBlock Text="跳至" VerticalAlignment="Center" Margin="16,0,7,0" Foreground="#686B81"/>
+      <TextBox x:Name="PageInput" Width="64" Height="30" TextAlignment="Center" Padding="3,2" ToolTip="输入页码后按回车"/>
+      <Button x:Name="Jump" Content="跳转" Padding="10,6" Margin="6,0,0,0" Foreground="#5541C4" Background="#EAE7FF"/>
+     </StackPanel>
+     <Button DockPanel.Dock="Right" x:Name="Undo" Content="撤销" Visibility="Collapsed" Foreground="#5848BF" Padding="12,5" Margin="0,0,10,0"/>
+     <TextBlock x:Name="Count" Foreground="#686B81" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <Border CornerRadius="12" Background="White" Padding="9">
+     <Grid>
+      <ListBox x:Name="Stations" DataContext="{Binding IsEnabled, ElementName=SearchBar}">
+       <ListBox.ItemTemplate><DataTemplate>
+        <DockPanel IsEnabled="{Binding DataContext,RelativeSource={RelativeSource AncestorType=ListBox}}">
+         <Thumb x:Name="Grip" DockPanel.Dock="Left" Width="24" Margin="-5,0,4,0" Cursor="SizeNS" Focusable="False" Visibility="Collapsed"
+            ToolTip="拖动调整切台顺序，或选中频道后按 Alt + ↑ / ↓" AutomationProperties.Name="拖动频道排序">
+          <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent">
+           <Path x:Name="Dots" HorizontalAlignment="Center" VerticalAlignment="Center" Fill="#A2A5BB"
+             Data="M0,0h3v3h-3z M6,0h3v3h-3z M0,6h3v3h-3z M6,6h3v3h-3z M0,12h3v3h-3z M6,12h3v3h-3z"/>
+           </Border><ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Dots" Property="Fill" Value="#6454D9"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="Dots" Property="Fill" Value="#4032BD"/></Trigger>
+           </ControlTemplate.Triggers></ControlTemplate></Thumb.Template>
+         </Thumb>
+         <CheckBox x:Name="Pick" DockPanel.Dock="Left" Visibility="Collapsed" Margin="1,0,9,0" VerticalAlignment="Center" Tag="pick" IsChecked="{Binding Picked,Mode=OneWay}" ToolTip="选择要批量管理的电台"/>
+         <CheckBox x:Name="Check" DockPanel.Dock="Left" Margin="1,0,9,0" VerticalAlignment="Center" IsChecked="{Binding enabled,Mode=OneWay}" ToolTip="勾选后在游戏中启用"/>
+         <Button DockPanel.Dock="Right" x:Name="FavoriteAction" Content="{Binding Heart}" ToolTip="{Binding Hint}" Tag="fav" Padding="9,6" Width="83" Foreground="#6454D9" Background="#F1EFFF" Margin="7,0,0,0"/>
+         <Button x:Name="MoveOne" DockPanel.Dock="Right" Tag="move" Width="112" Padding="7,6" Margin="8,0,0,0" Background="Transparent" Foreground="#676980" ToolTip="移动到其他分组"><TextBlock Text="{Binding GroupLabel}" TextTrimming="CharacterEllipsis"/></Button>
+         <Button DockPanel.Dock="Right" x:Name="SignalButton" Tag="signal" Padding="9,8" Background="Transparent" ToolTip="{Binding Signal.Hint}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="检测连接">
+          <Path Fill="{Binding Signal.Color}" Data="M0 10h3v4h-3z M5 7h3v7h-3z M10 4h3v10h-3z M15 0h3v14h-3z"/>
+         </Button>
+         <Button DockPanel.Dock="Right" Tag="play" Padding="9,8" Background="Transparent" ToolTip="播放此电台"><Path Data="M0,0 L11,6 0,12 Z" Fill="#6255C8"/></Button>
+         <Border DockPanel.Dock="Right" Padding="7,3" CornerRadius="5" Background="#F3F4F9" VerticalAlignment="Center" Margin="9,0,13,0"><TextBlock Text="{Binding Badge}" FontSize="11" FontFamily="Segoe UI" Foreground="#666B87" FontWeight="SemiBold"/></Border>
+         <Border DockPanel.Dock="Left" Width="36" Height="36" Background="{Binding TileBrush}" CornerRadius="9" Margin="0,0,12,0">
+          <Grid ClipToBounds="True"><Path Stroke="#42FFFFFF" StrokeThickness="1.3" Data="M1,24 Q6,15 16,25 T35,23 M1,28 Q6,19 16,29 T35,27 M3,31 Q7,24 16,33 T33,32"/>
+           <TextBlock Text="{Binding Initial}" FontSize="16" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Grid>
+         </Border>
+         <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold" ToolTip="{Binding Caption}"/>
+          <TextBlock Text="{Binding Summary}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="#878BA2" Margin="0,2,0,0"/>
+         </StackPanel>
+        </DockPanel>
+        <DataTemplate.Triggers>
+         <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ListBox}}" Value="manual"><Setter TargetName="Grip" Property="Visibility" Value="Visible"/></DataTrigger>
+         <DataTrigger Binding="{Binding Local}" Value="False"><Setter TargetName="Check" Property="Visibility" Value="Collapsed"/><Setter TargetName="MoveOne" Property="Visibility" Value="Collapsed"/></DataTrigger>
+         <DataTrigger Binding="{Binding Local}" Value="True"><Setter TargetName="FavoriteAction" Property="Background" Value="Transparent"/><Setter TargetName="FavoriteAction" Property="Width" Value="50"/></DataTrigger>
+         <DataTrigger Binding="{Binding Moving}" Value="True"><Setter TargetName="SignalButton" Property="IsEnabled" Value="False"/><Setter TargetName="Check" Property="Visibility" Value="Collapsed"/><Setter TargetName="Pick" Property="Visibility" Value="Visible"/><Setter TargetName="FavoriteAction" Property="Visibility" Value="Collapsed"/><Setter TargetName="MoveOne" Property="IsEnabled" Value="False"/></DataTrigger>
+         <DataTrigger Binding="{Binding Heart}" Value="♥  已收藏"><Setter TargetName="FavoriteAction" Property="Foreground" Value="#C13F6B"/><Setter TargetName="FavoriteAction" Property="Background" Value="#FFF0F4"/></DataTrigger>
+        </DataTemplate.Triggers>
+       </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+      <Border x:Name="DropLine" Visibility="Collapsed" IsHitTestVisible="False" Height="3" CornerRadius="1.5" VerticalAlignment="Top" Background="#6454D9"/>
+      <Button x:Name="ReturnPage" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,90,0,0" Style="{StaticResource Accent}"/>
+      <TextBlock x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="440" TextAlignment="Center" Foreground="#677E87" LineHeight="26"/>
+     </Grid>
+    </Border>
+   </DockPanel><DockPanel x:Name="Editor" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="电台详情" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
+<StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+<Button Content="取消" x:Name="EditorCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="EditorSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
+<Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道名称"/><TextBox x:Name="NameField"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="所属分组"/><ComboBox x:Name="Group"/></StackPanel></Grid></Grid><StackPanel><TextBlock Style="{StaticResource Label}" Text="描述（可选）"/><TextBox x:Name="Description"/></StackPanel><StackPanel><TextBlock Style="{StaticResource Label}" Text="音频地址   ·   MP3 / AAC / HLS"/><TextBox x:Name="Url"/></StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道代理"/><ComboBox x:Name="Override"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="游戏内显示"/><CheckBox x:Name="Enabled" Margin="0,9" Content="加入游戏切台列表"/></StackPanel></Grid></Grid><StackPanel><TextBlock Style="{StaticResource Label}" Text="请求头（可选）   ·   每行一项，不支持登录凭据"/><TextBox x:Name="Headers" Height="62" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/></StackPanel><StackPanel Orientation="Horizontal" Margin="0,18,0,0"><Button x:Name="Test" Content="▶  试听" Background="#DAF3E9" Foreground="#076656"/><Button x:Name="Remove" Margin="12,0,0,0" Foreground="#AD3D32" Background="#FFF1EE" Content="移出收藏"/></StackPanel></StackPanel></ScrollViewer></Border></DockPanel><DockPanel x:Name="Options" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="全局设置" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
+<StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+<Button Content="取消" x:Name="OptionsCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="OptionsSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
+<Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><TextBlock FontSize="17" FontWeight="SemiBold" Text="网络代理" Margin="0,13,0,16"/>
+<DockPanel><ComboBox x:Name="DiscoveryMode" DockPanel.Dock="Right" Width="145"/>
+<TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,14,0" Text="发现页连接方式"/>
+<CheckBox x:Name="ProxyOn" Content="默认走代理" VerticalAlignment="Center"/></DockPanel>
+<TextBlock Style="{StaticResource Hint}" Text="关闭后默认直连。分组、频道和发现页仍可选择走代理，共用下方服务器。" Margin="0,9,0,0"/>
+<StackPanel><TextBlock Style="{StaticResource Label}" Text="代理类型"/><ComboBox x:Name="Mode"/></StackPanel><Grid x:Name="ProxyEndpoint"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="主机"/><TextBox x:Name="Host"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="端口"/><TextBox x:Name="Port"/></StackPanel></Grid></Grid>
+<TextBlock Style="{StaticResource Hint}" Text="Windows 模式读取系统手动代理。HTTP 和 SOCKS5 使用以上主机与端口。" Margin="0,8,0,0"/>
+<Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="连接超时（毫秒）"/><TextBox x:Name="Timeout"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="音频缓冲（毫秒）"/><TextBox x:Name="Buffer"/></StackPanel></Grid></Grid>
+<Border Height="1" Background="#E4EBED" Margin="0,20,0,16"/>
+<TextBlock FontWeight="SemiBold" FontSize="16" Text="本地配置"/>
+<DockPanel Margin="0,12,0,0"><Button DockPanel.Dock="Right" Content="切换目录" x:Name="Browse"/><TextBlock x:Name="Folder" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/></DockPanel>
+<TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="游戏运行中修改配置后，在自电台设置的「网络广播」中重新载入频道配置。"/></StackPanel></ScrollViewer></Border></DockPanel><DockPanel x:Name="GroupPanel" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="管理分组" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
+<StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+<Button x:Name="DeleteGroup" Content="删除分组" Foreground="#B13B46" Background="#FFE9E8" Margin="0,0,18,0"/><Button Content="取消" x:Name="GroupPanelCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="GroupPanelSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
+<Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><StackPanel><TextBlock Style="{StaticResource Label}" Text="分组名称"/><TextBox x:Name="GroupName"/></StackPanel><TextBlock Style="{StaticResource Hint}" Text="分组用于整理收藏。游戏只播放勾选的频道。" Margin="0,12"/>
+<TextBlock Style="{StaticResource Label}" Text="分组代理"/>
+<ComboBox x:Name="GroupMode"/>
+<TextBlock Style="{StaticResource Hint}" Margin="0,12,0,14" Text="走代理时使用全局设置中的服务器。频道单独指定的连接方式优先。"/>
+<StackPanel x:Name="GroupOrder" Orientation="Horizontal" Margin="0,8"><Button x:Name="GroupUp" Content="↑ 上移分组"/><Button x:Name="GroupDown" Content="↓ 下移分组" Margin="10,0"/><TextBlock x:Name="GroupPosition" VerticalAlignment="Center"/></StackPanel></StackPanel></ScrollViewer></Border></DockPanel></Grid></DockPanel></Window>

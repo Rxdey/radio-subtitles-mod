@@ -16,6 +16,8 @@ struct RadioSnapshot {
     std::optional<float> seconds;
 };
 
+bool radioWheelOpen(std::uintptr_t gameBase);
+
 enum class VehicleRadio { Unknown, OnFoot, Off, On };
 struct VehicleSnapshot {
     VehicleRadio state = VehicleRadio::Unknown;

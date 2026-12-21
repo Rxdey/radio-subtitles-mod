@@ -1,5 +1,9 @@
 #include "self-radio.h"
+#ifdef RADIO_STANDALONE
+extern "C" void logLine(const char*);
+#else
 #include "vicehook-api.h"
+#endif
 
 #include <algorithm>
 #include <fstream>

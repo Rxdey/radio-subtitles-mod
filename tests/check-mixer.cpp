@@ -17,6 +17,32 @@ void check(bool ok, const char* why) {
     if (!ok) throw std::runtime_error(why);
 }
 
+void checkBoost() {
+    for (int percent : {0,50,100,105,150,200}) {
+        RadioGain gain(percent);
+        float previous=0;
+        for (int i=0;i<=32768;++i) {
+            float left=i/32768.f,right=-left*.5f;
+            gain.apply(left,right);
+            check(left>=previous-1e-6f && left<=1.000001f && right==-left*.5f,"Peak or balance");
+            if (i<=8192 || percent<=100) check(left==i/32768.f*(percent/100.f),"Linear gain");
+            previous=left;
+        }
+    }
+    short samples[]={4096,-2048,32767,-32768};
+    std::vector<BYTE> pcm(sizeof(samples));
+    std::memcpy(pcm.data(),samples,sizeof(samples));
+    RadioGain(200).boostPcm(pcm,2);
+    std::memcpy(samples,pcm.data(),sizeof(samples));
+    check(samples[0]==8192 && samples[1]==-4096 && samples[2]>32760 && samples[3]==-32768,"PCM gain");
+    Song song;
+    song.file=makeWave(48000,2);
+    MixerStream stream(song,0);
+    stream.update(200);
+    MixerBlock block;
+    check(stream.pull(1,block) && std::abs(block.left[20])>.4f,"200% mixer gain");
+}
+
 void checkReload() {
     Song song;
     song.file = makeWave(48000, 2);
@@ -74,6 +100,7 @@ void checkStream(unsigned rate, unsigned channels) {
 int main() {
     try {
         MediaRuntime runtime;
+        checkBoost();
         checkReload();
         for (unsigned input : {32000u, 44100u, 48000u, 96000u}) {
             checkStream(input, 1);

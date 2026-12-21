@@ -150,7 +150,7 @@ SubtitleCatalog readSubtitleCatalog(std::istream& input) {
 SubtitleCatalog loadSubtitleCatalog(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        throw std::runtime_error("Cannot open radio-subtitles.tsv next to the plugin.");
+        throw std::runtime_error("Cannot open self-radio/radio-subtitles.tsv or legacy radio-subtitles.tsv.");
     }
     return readSubtitleCatalog(input);
 }

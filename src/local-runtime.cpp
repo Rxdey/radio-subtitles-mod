@@ -1,5 +1,6 @@
 #include "local-runtime.h"
 #include "local-audio.h"
+#include "broadcast-player.h"
 #include "native-mixer.h"
 #include "settings-hud.h"
 #include "hotkeys.h"
@@ -66,12 +67,14 @@ struct Input {
     bool tuned = false;
     bool paused = true;
     int step = 0;
+    std::shared_ptr<const net::Catalog> catalog;
 };
 
 Input takeInput() {
     const std::lock_guard lock(state.mutex);
-    Input input{state.settings, state.library, state.playing, state.paused, state.skip};
-    state.skip = 0;
+    Input input{state.settings, state.library, state.playing, state.paused, state.skip, state.catalog};
+    if (input.options.online) input.step=0;
+    else state.skip = 0;
     return input;
 }
 
@@ -99,6 +102,14 @@ public:
             order_.reset(library, random_);
             failed_ = 0;
         }
+        if (options.enabled && options.online) {
+            if (stream_ || mixer_) releaseOutput();
+            if (options.clock && !input.paused && !library.songs.empty() && library.root==options.folder)
+                order_.advance(library,elapsed);
+            if (!input.tuned || input.paused) { broadcast_.stop(); return {}; }
+            return broadcast_.tick(input.catalog,options,now);
+        }
+        broadcast_.stop();
         if (!options.enabled || library.songs.empty() || library.root != options.folder) {
             close();
             return {};
@@ -216,6 +227,7 @@ private:
     ULONGLONG retryAt_ = 0;
     ULONGLONG retryMs_ = 250;
     Playlist order_;
+    BroadcastPlayer broadcast_;
     Settings labels_;
     ULONGLONG last_ = 0;
     std::size_t failed_ = 0;
@@ -319,22 +331,36 @@ void startLocalRadio(const fs::path& dir) {
         logError(error.what());
         state.toast = state.status = L"音乐索引损坏，请打开电台设置重建索引";
     }
+    try {
+        state.catalog = std::make_shared<net::Catalog>(net::readCatalog(dir / "self-radio"));
+        if (state.catalog->skipped) state.toast = L"已跳过无效频道，请查看日志";
+    } catch (const std::exception& error) {
+        logError(error.what());
+        state.toast = L"网络电台配置无效，请检查后重新载入";
+    }
     state.ready = true;
     logError("Settings ready, cached songs=" + std::to_string(state.library->songs.size()));
 }
 
 void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
     state.heartbeat = now;
+    int channelStep = 0;
     std::wstring toast;
     {
         const std::lock_guard lock(state.mutex);
         state.paused = paused;
         state.playing = wheel.decode;
         state.tuned = wheel.tuned;
-        if (!state.audioRunning && !state.audioFailed && state.settings.enabled && !state.library->songs.empty()) {
+        if (state.settings.online) channelStep = std::exchange(state.skip,0);
+        if (!state.audioRunning && !state.audioFailed && state.settings.enabled &&
+            (state.settings.online ? wheel.decode : !state.library->songs.empty())) {
             state.audioRunning = startWorker(audioThread);
         }
         if (!paused) toast.swap(state.toast);
+    }
+    if (channelStep && wheel.tuned) {
+        try { stepStation(channelStep); }
+        catch (const std::exception& e) { logError(e.what()); toast=L"无法切换频道"; }
     }
     if (!toast.empty()) showNotification(utf8(toast).c_str());
 }

@@ -92,7 +92,7 @@ MixerStream::~MixerStream() = default;
 
 int MixerStream::update(int volume) {
     auto& s = *impl_;
-    s.volume.store(std::clamp(volume, 0, 100), std::memory_order_relaxed);
+    s.volume.store(std::clamp(volume, 0, MAX_RADIO_VOLUME), std::memory_order_relaxed);
     unsigned cursor = s.written.load(std::memory_order_relaxed);
     const auto limit = s.read.load(std::memory_order_acquire) + QUEUE_BLOCKS;
     while (cursor != limit && !s.source.done()) {
@@ -120,11 +120,7 @@ bool MixerStream::pull(unsigned tick, MixerBlock& output) noexcept {
             s.cached = {};
         } else {
             s.cached = s.queue[cursor % QUEUE_BLOCKS];
-            const auto gain = static_cast<float>(s.volume.load(std::memory_order_relaxed)) / 100.f;
-            for (unsigned i = 0; i < s.cached.valid; ++i) {
-                s.cached.left[i] *= gain;
-                s.cached.right[i] *= gain;
-            }
+            s.cached.applyVolume(s.volume.load(std::memory_order_relaxed));
             s.played.fetch_add(s.cached.valid, std::memory_order_relaxed);
             s.read.store(cursor + 1, std::memory_order_release);
         }

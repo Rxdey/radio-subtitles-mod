@@ -48,8 +48,10 @@ void checkCancelled(const std::atomic<bool>& cancelled) {
 }
 
 void saveLibrary(const fs::path& dir, const Library& library, const std::atomic<bool>& cancelled) {
-    const auto path = dir / L"self-radio.sqlite";
-    const auto temp = dir / L"self-radio.scan.sqlite";
+    const auto folder = dir / L"self-radio";
+    fs::create_directories(folder);
+    const auto path = folder / L"self-radio.sqlite";
+    const auto temp = folder / L"self-radio.scan.sqlite";
     // 在独立文件完成事务，只有新索引可用时才原子替换旧文件。
     fs::remove(temp);
     {
@@ -138,7 +140,9 @@ Song inspectSong(const fs::path& file, const Song* cached, bool useFilename) {
 }
 
 Library readLibrary(const fs::path& dir) {
-    const auto path = dir / L"self-radio.sqlite";
+    // 旧索引可直接读取，下次扫描再将新索引写入 self-radio。
+    auto path = dir / L"self-radio/self-radio.sqlite";
+    if (!fs::exists(path)) path = dir / L"self-radio.sqlite";
     Library library;
     if (!fs::exists(path)) return library;
     auto db = openDb(path, SQLITE_OPEN_READONLY);

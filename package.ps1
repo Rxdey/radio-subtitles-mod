@@ -1,16 +1,19 @@
 # 使用明确的文件清单，避免把玩家配置、歌曲缓存及其他模组带入发行包。
-param()
+param([string]$OutputDir)
 $ErrorActionPreference = 'Stop'
 $build = Join-Path $PSScriptRoot 'build/release'
-$dist = Join-Path $PSScriptRoot 'dist'
+$dist = $OutputDir ? $OutputDir : (Join-Path $PSScriptRoot 'dist')
 $files = [ordered]@{
+    'mods/self-radio/RadioManager/RadioManager.exe' = Join-Path $build 'RadioManager/RadioManager.exe'
+    'mods/self-radio/RadioManager/RadioPreview.dll' = Join-Path $build 'RadioManager/RadioPreview.dll'
+    'mods/self-radio/radio-network.md' = Join-Path $PSScriptRoot 'docs/network-radio.md'
     'mods/radio-subtitles.asi' = Join-Path $build 'radio-subtitles.asi'
-    'mods/police-replies.tsv' = Join-Path $build 'police-replies.tsv'
-    'mods/radio-subtitles.tsv' = Join-Path $build 'radio-subtitles.tsv'
-    'mods/radio-subtitles-licenses.txt' = Join-Path $build 'radio-subtitles-licenses.txt'
+    'mods/self-radio/police-replies.tsv' = Join-Path $build 'police-replies.tsv'
+    'mods/self-radio/radio-subtitles.tsv' = Join-Path $build 'radio-subtitles.tsv'
+    'mods/self-radio/radio-subtitles-licenses.txt' = Join-Path $build 'radio-subtitles-licenses.txt'
     'mods/self-radio/default-logo.png' = Join-Path $build 'self-radio/logo.png'
-    'radio-subtitles-LICENSE.txt' = Join-Path $PSScriptRoot 'LICENSE'
-    'radio-subtitles-README.md' = Join-Path $PSScriptRoot 'README.md'
+    'mods/self-radio/radio-subtitles-LICENSE.txt' = Join-Path $PSScriptRoot 'LICENSE'
+    'mods/self-radio/radio-subtitles-README.md' = Join-Path $PSScriptRoot 'README.md'
 }
 foreach ($source in $files.Values) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing package file: $source" }

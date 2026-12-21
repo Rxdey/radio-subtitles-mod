@@ -15,6 +15,7 @@ struct MenuRow {
 void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRow>& rows,
     std::size_t selected, const std::wstring& status, const std::wstring& hint, float progress);
 std::wstring shortcutName(WORD key);
+bool settingsOpen();
 bool captureSettingsKey(DWORD key, WORD modifiers);
 void updateSettings(HWND game, ULONGLONG now);
 void chooseMusicFolder();

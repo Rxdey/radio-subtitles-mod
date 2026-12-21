@@ -5,6 +5,7 @@ param(
     [string]$PoliceKit = (Join-Path $PSScriptRoot 'build/veyra-sample/translation-kit.police_unified.zip'),
     [string]$Game,
     [string]$AudioIndex,
+    [string]$PackageDir,
     [switch]$Release,
     [switch]$Check
 )
@@ -248,20 +249,40 @@ function Get-BuildSource([string]$Name, [string]$Uri, [string]$Digest) {
     }
 }
 
+Get-BuildSource 'curl-8.20.0.tar.xz' 'https://curl.se/download/curl-8.20.0.tar.xz' '63FE2DC148BA0CEAE89922EF838F7E5C946272C2E78B7C59FAB4B79D3CE2B896'
+Get-BuildSource 'json.hpp' 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp' 'AAF127C04CB31C406E5B04A63F1AE89369FCCDE6D8FA7CDDA1ED4F32DFC5DE63'
+Get-BuildSource 'json-license.txt' 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT' '46A65CFFD1EA955132D95A8DD921640714A8D6B537D2E4E482D31145AE95B603'
+$curlDir = Join-Path $depsDir 'curl-8.20.0'
+$curlBuild = "$curlDir/out"
+$curlLib = "$curlBuild/lib/libcurl.lib"
+if (!(Test-Path $curlLib)) {
+    & tar.exe -xf "$depsDir/curl-8.20.0.tar.xz" -C $depsDir
+    if ($LASTEXITCODE) { throw 'Cannot unpack curl' }
+    $cmake = Join-Path $visualStudio 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'
+    if (!(Test-Path $cmake)) { $cmake = (Get-Command cmake.exe).Source }
+    & $cmake -S $curlDir -B $curlBuild -G 'NMake Makefiles' -DCMAKE_BUILD_TYPE=Release -DCURL_STATIC_CRT=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DHTTP_ONLY=ON -DCURL_USE_SCHANNEL=ON -DCURL_USE_LIBPSL=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF -DUSE_NGHTTP2=OFF -DCURL_DISABLE_LDAP=ON -DCURL_DISABLE_LDAPS=ON
+    if ($LASTEXITCODE) { throw 'Cannot configure curl' }
+    & $cmake --build $curlBuild --target libcurl_static
+    if ($LASTEXITCODE -or !(Test-Path $curlLib)) { throw 'Cannot build curl' }
+}
 Get-BuildSource 'stb_vorbis.c' 'https://raw.githubusercontent.com/nothings/stb/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c' '97A8FEBC738E6A29FAFC8D8BC557C7F17AD3DB7BA6544485F59395CC6008B764'
 Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.4' '172708123DAA0C98D20D3A980B16A50BE14AF243DC95DEE6F79C24193AD010E4'
 $hookDir = Join-Path $buildDir 'minhook-1.3.4'
 Expand-Archive -LiteralPath (Join-Path $depsDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
 Copy-Item -LiteralPath "$hookDir/LICENSE.txt" -Destination "$buildDir/radio-subtitles-licenses.txt" -Force
-$localSources = @('self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
+$localSources = @('network-catalog','network-decoder','network-http','network-title','network-hls','network-stream','broadcast-player','radio-controls','self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
     ForEach-Object { Join-Path $sourceDir "$_.cpp" }
 $localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib','propsys.lib','uuid.lib',
-    'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
+    'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','mf.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
 
+foreach ($license in "$curlDir/COPYING", "$depsDir/json-license.txt") {
+    Add-Content "$buildDir/radio-subtitles-licenses.txt" ("`n" + (Get-Content $license -Raw)) -Encoding utf8
+}
+$localLibs += @($curlLib,'ws2_32.lib','crypt32.lib','wldap32.lib','normaliz.lib','secur32.lib','bcrypt.lib','advapi32.lib','winhttp.lib','iphlpapi.lib','xinput.lib')
 $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
 Set-Content -LiteralPath (Join-Path $buildDir 'radio-version.h') -Encoding ASCII -Value ('#define RADIO_VERSION "' + $version + '"')
-$common = @("/I$buildDir", "/I$depsDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
+$common = @("/I$curlDir/include", '/DCURL_STATICLIB', "/I$buildDir", "/I$depsDir", "/I$hookDir/include", '/MP', '/nologo', '/std:c++20', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MT', '/DWIN32_LEAN_AND_MEAN', '/DNOMINMAX')
 # 打包时固定关闭采样，旧配置中的诊断开关不能启用发行版采样。
 if ($Release) {
     $common += '/DRADIO_PUBLIC_BUILD'
@@ -277,7 +298,20 @@ try {
     & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\police-replies.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
     if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
 
+    $streamObjects = @('network-catalog.obj','network-stream.obj','network-http.obj','network-title.obj','network-hls.obj','network-decoder.obj','local-audio.obj','standalone-radio.obj','stb_vorbis.obj')
+    & cl.exe @common /DRADIO_STANDALONE /c "$sourceDir/self-radio.cpp" /Fostandalone-radio.obj
+    if ($LASTEXITCODE) { throw 'Standalone radio compilation failed' }
+    $manager = Join-Path $buildDir 'RadioManager'
+    New-Item -ItemType Directory -Force $manager | Out-Null
+    & cl.exe @common /LD "/I$sourceDir" "$PSScriptRoot/tools/radio-manager/preview.cpp" @streamObjects @localLibs /link "/out:$manager/RadioPreview.dll" /implib:RadioPreview.lib
+    if ($LASTEXITCODE) { throw 'Preview compilation failed' }
+    Copy-Item 'radio-subtitles-licenses.txt' $manager -Force
+    & "$PSScriptRoot/tools/radio-manager/build.ps1" -OutputDir $manager -Check:$Check
     if ($Check) {
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-network.cpp" @streamObjects @localLibs /Fe:check-network.exe
+        if ($LASTEXITCODE) { throw 'Network test build failed.' }
+        & .\check-network.exe
+        if ($LASTEXITCODE) { throw 'Network verification failed.' }
         & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-subtitles.cpp" "$sourceDir\subtitle-track.cpp" /Fe:check-subtitles.exe
         if ($LASTEXITCODE -ne 0) { throw 'Subtitle verification build failed.' }
         & .\check-subtitles.exe $trackPath
@@ -326,7 +360,7 @@ try {
 }
 
 if ($Release) {
-    & (Join-Path $PSScriptRoot 'package.ps1')
+    & (Join-Path $PSScriptRoot 'package.ps1') -OutputDir $PackageDir
 }
 
 Write-Output "Built $(Join-Path $buildDir 'radio-subtitles.asi') with $($musicRows.Count) music cues and $($spokenRows.Count) spoken cues across $($spokenHashes.Count) spoken tracks."

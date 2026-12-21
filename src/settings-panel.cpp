@@ -1,5 +1,7 @@
 #include "settings-hud.h"
 #include "hotkeys.h"
+#include "radio-controls.h"
+#include <Xinput.h>
 #include "radio-probe.h"
 #include "native-mixer.h"
 #include "vicehook-api.h"
@@ -10,13 +12,14 @@
 namespace radio_subtitles::local {
 namespace {
 
-enum class Page { Main, Song, Subtitles, Keys };
-enum class Action { Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Keys, ReadOnly, Reload, Defaults, Probe, Output, AmbientOpacity };
+enum class Page { Main, Song, Subtitles, Broadcast, Local, More };
+enum class Action { Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Reload, Defaults, Probe, Output, AmbientOpacity, Broadcast, Source, Channel, ReloadStations, TuneStation, Local, More };
 
 struct Entry {
     MenuRow row;
     Action action;
     bool Settings::*flag = nullptr;
+    const net::Station* station = nullptr;
 };
 
 struct Menu {
@@ -25,6 +28,7 @@ struct Menu {
     std::size_t selected = 0;
     std::size_t parent = 0;
     WORD input = 0;
+    MenuBack back;
     bool naming = false;
     std::wstring name;
     std::wstring info;
@@ -33,8 +37,7 @@ struct Menu {
 };
 
 Menu menu;
-constexpr std::array TITLES{L"自电台", L"歌曲信息", L"字幕显示", L"组合快捷键"};
-constexpr std::array BINDINGS{L"设置菜单", L"上一首", L"下一首"};
+constexpr std::array TITLES{L"自电台", L"歌曲信息", L"字幕显示", L"网络广播", L"本地音乐", L"更多设置"};
 constexpr std::array QUALITY{L"保留", L"移除 H / HQ / SQ", L"移除最后一段"};
 
 struct Snapshot {
@@ -57,7 +60,7 @@ void message(std::wstring text) {
 std::vector<Entry> entries(const Snapshot& s) {
     const auto& v = s.options;
     std::vector<Entry> list;
-    auto add = [&](const wchar_t* title, Action action, const wchar_t* description, std::wstring value = L"›", bool disabled = false) {
+    auto add = [&](std::wstring title, Action action, const wchar_t* description, std::wstring value = L"›", bool disabled = false) {
         list.push_back({{title, std::move(value), disabled, description}, action});
     };
     auto flag = [&](const wchar_t* title, bool Settings::*field, const wchar_t* description, bool disabled = false) {
@@ -65,11 +68,16 @@ std::vector<Entry> entries(const Snapshot& s) {
     };
     switch (menu.page) {
     case Page::Main:
-        flag(L"启用自电台", &Settings::enabled, L"在电台轮盘中加入播放本地音乐的自电台。");
-        add(L"电台名称", Action::Name, L"修改轮盘中的名称，可粘贴中文，按回车保存。", menu.naming ? menu.name + L"▏" : v.name);
-        add(L"播放顺序", Action::Random, L"随机打乱播放列表，顺序模式按文件路径播放。", v.random ? L"随机" : L"顺序");
-        add(L"播放音量", Action::Volume, L"只调节自电台音量，不影响游戏原版电台。", L"‹  " + std::to_wstring(v.volume) + L"%  ›");
-        flag(L"切台后继续计时", &Settings::clock, L"开启后切回时跟随电台进度，关闭后从离开处续播。");
+        flag(L"启用自电台", &Settings::enabled, L"在电台轮盘中加入本地音乐与网络广播。");
+        add(L"音源", Action::Source, L"切换本地音乐和网络直播，广播无需扫描曲库。", v.online ? L"网络广播" : L"本地音乐");
+        add(L"播放音量", Action::Volume, L"100% 为原始音量。超过后放大并限制峰值，最高 200%。", L"‹  " + std::to_wstring(v.volume) + L"%  ›");
+        add(L"本地音乐", Action::Local, L"选择音乐目录、扫描曲库，设置播放顺序和计时方式。");
+        add(L"网络广播", Action::Broadcast, L"选择已勾选的频道，或重新载入桌面工具保存的配置。");
+        add(L"歌曲信息", Action::Song, L"设置歌名、歌手和音质后缀的显示方式。");
+        add(L"字幕显示", Action::Subtitles, L"分别开关各类字幕，调整背景调度的显示效果。");
+        add(L"更多设置", Action::More, L"修改电台名称、音频输出和隐藏电台，或恢复默认设置。");
+        break;
+    case Page::Local:
         add(L"音乐目录", Action::Directory, L"选择音乐所在的文件夹，选好后请手动扫描。", v.folder.empty() ? L"选择文件夹" : v.folder.native(), s.scanning);
         flag(L"包含子文件夹", &Settings::recursive, L"扫描时也查找下级文件夹中的歌曲和歌词。", s.scanning);
         add(s.scanning ? L"取消扫描" : s.library->songs.empty() ? L"扫描" : L"重新扫描", Action::Scan,
@@ -77,14 +85,17 @@ std::vector<Entry> entries(const Snapshot& s) {
             s.scanning ? std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total)
                        : std::to_wstring(s.library->songs.size()) + L" 首");
         add(L"重建索引", Action::Rebuild, L"忽略已有缓存，重新读取所有歌曲和歌词。", L"›", s.scanning);
-        add(L"歌曲信息", Action::Song, L"设置歌名、歌手和音质后缀的显示方式。");
-        add(L"字幕显示", Action::Subtitles, L"分别开关各类字幕，调整背景调度的显示效果。");
-        add(L"组合快捷键", Action::Keys, L"查看按键组合，修改配置文件后可在这里重新载入。");
+        add(L"播放顺序", Action::Random, L"随机打乱播放列表，顺序模式按文件路径播放。", v.random ? L"随机" : L"顺序");
+        flag(L"切台后继续计时", &Settings::clock, L"开启后切回时跟随电台进度，关闭后从离开处续播。");
+        break;
+    case Page::More:
+        add(L"电台名称", Action::Name, L"修改轮盘中的名称，可粘贴中文，按回车保存。", menu.naming ? menu.name + L"▏" : v.name);
 #ifndef RADIO_PUBLIC_BUILD
         add(L"原生音源诊断", Action::Probe, L"记录原生混音日志，排查自电台无声或串台问题。", probeActive() ? L"停止记录" : L"开始记录");
 #endif
         add(L"音频输出", Action::Output, L"原生混音跟随游戏电台音量，启用后须重启游戏。", v.nativeAudio ? L"游戏原生（需重启）" : L"独立播放");
         flag(L"显示嗨土泥地俱乐部电台", &Settings::unlockClub, L"在轮盘中显示隐藏的原版电台，可与自电台共存。");
+        add(L"重新载入全部配置", Action::Reload, L"读取手动修改的配置文件，更新设置和快捷键。", L"›", s.scanning);
         add(L"恢复默认设置", Action::Defaults, L"再次确认后恢复默认值，保留音乐目录和快捷键。", menu.reset ? L"再次确认" : L"›", s.scanning);
         break;
     case Page::Song:
@@ -103,14 +114,19 @@ std::vector<Entry> entries(const Snapshot& s) {
         add(L"背景调度不透明度", Action::AmbientOpacity, L"仅调节黑色底板，设为 0% 时仍保留白字。", L"‹  " + std::to_wstring(v.ambientOpacity) + L"%  ›",
             !v.subtitles || !v.police || !v.ambient);
         break;
-    case Page::Keys: {
-        constexpr std::array DESCRIPTIONS{
-            L"打开或关闭本设置面板。请在配置文件中改键。",
-            L"播放自电台上一首歌曲。请在配置文件中改键。",
-            L"播放自电台下一首歌曲。请在配置文件中改键。"};
-        for (std::size_t i = 0; i < v.keys.size(); ++i)
-            add(BINDINGS[i], Action::ReadOnly, DESCRIPTIONS.at(i), shortcutName(v.keys[i]));
-        add(L"重新载入全部配置", Action::Reload, L"读取手动修改的配置文件，更新设置和快捷键。", L"›", s.scanning);
+    case Page::Broadcast: {
+        const auto& catalog=*state.catalog;
+        const auto* active=catalog.select(v.stationId);
+        add(L"当前频道",Action::Channel,L"左右切换频道并进入网络广播。",active ? wide(active->name) : L"无可用频道",!active);
+        flag(L"显示歌曲信息",&Settings::streamInfo,L"有 ICY 信息时显示曲名和歌手。");
+        flag(L"自动重连",&Settings::reconnect,L"播放中断后逐步延长重试间隔。");
+        add(L"重新载入频道配置",Action::ReloadStations,L"读取外部工具修改的频道、排序和代理。");
+        for (const auto& channel : catalog.stations) {
+            add(wide(channel.name).substr(0,20),Action::TuneStation,
+                L"按确认收听此频道。请在 RadioManager 中编辑收藏和启用状态。",
+                v.online && active==&channel ? L"当前" : L"›");
+            list.back().station=&channel;
+        }
         break;
     }
     }
@@ -127,7 +143,20 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
         break;
     case Action::Random: v.random = !v.random; break;
     case Action::Quality: v.quality = static_cast<QualityMode>((static_cast<int>(v.quality) + direction + 3) % 3); break;
-    case Action::Volume: v.volume = std::clamp(v.volume + direction * 5, 0, 100); break;
+    case Action::Volume: v.volume = std::clamp(v.volume + direction * 5, 0, MAX_RADIO_VOLUME); break;
+    case Action::Source: switchSource(); return;
+    case Action::Channel: {
+        const auto* channel=state.catalog->select(v.stationId, v.online ? direction : 0);
+        if (!channel) return;
+        v.stationId=channel->id;
+        v.online=true;
+        break;
+    }
+    case Action::ReloadStations: reloadStations(); return;
+    case Action::TuneStation:
+        v.stationId=item.station->id;
+        v.online=true;
+        break;
     case Action::Directory: chooseMusicFolder(); return;
     case Action::Scan:
     case Action::Rebuild:
@@ -156,14 +185,20 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
         }
         return;
     }
-    case Action::ReadOnly: message(L"快捷键请在 self-radio/config.ini 修改"); return;
+    case Action::Local:
+    case Action::More:
     case Action::Song:
     case Action::Subtitles:
-    case Action::Keys:
+    case Action::Broadcast:
         menu.parent = menu.selected;
         menu.selected = 0;
-        menu.page = item.action == Action::Song ? Page::Song :
-            item.action == Action::Keys ? Page::Keys : Page::Subtitles;
+        switch (item.action) {
+        case Action::Local: menu.page=Page::Local; break;
+        case Action::More: menu.page=Page::More; break;
+        case Action::Song: menu.page=Page::Song; break;
+        case Action::Broadcast: menu.page=Page::Broadcast; break;
+        default: menu.page=Page::Subtitles; break;
+        }
         return;
     case Action::Defaults:
         if (!menu.reset) { menu.reset = true; message(L"再次确认恢复设置，保留音乐目录"); return; }
@@ -215,6 +250,8 @@ void editName(WORD combo, Settings v) {
 void navigate(WORD combo, const Snapshot& s) {
     const int key = LOBYTE(combo);
     if (key == VK_ESCAPE || key == VK_GAMEPAD_B || (key == VK_BACK && !menu.naming)) {
+        menu.reset=false;
+        menu.expires=0;
         if (menu.naming) { menu.naming = false; return; }
         if (menu.page == Page::Main) menu.active = false;
         else { menu.page = Page::Main; menu.selected = menu.parent; }
@@ -222,6 +259,7 @@ void navigate(WORD combo, const Snapshot& s) {
     }
     if (menu.naming) { editName(combo, s.options); return; }
     const auto list = entries(s);
+    menu.selected=std::min(menu.selected,list.size()-1);
     if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP || key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) {
         const bool up = key == VK_UP || key == VK_GAMEPAD_DPAD_UP;
         menu.selected = (menu.selected + (up ? list.size() - 1 : 1)) % list.size();
@@ -233,7 +271,7 @@ void navigate(WORD combo, const Snapshot& s) {
     if (key == VK_RETURN || key == VK_GAMEPAD_A) { activate(item, s, 1); return; }
     const bool left = key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT;
     if (!left && key != VK_RIGHT && key != VK_GAMEPAD_DPAD_RIGHT) return;
-    if (item.action == Action::Toggle || item.action == Action::Volume ||
+    if (item.action == Action::Channel || item.action == Action::Source || item.action == Action::Toggle || item.action == Action::Volume ||
         item.action == Action::Random || item.action == Action::Quality || item.action == Action::AmbientOpacity || item.action == Action::Output)
         activate(item, s, left ? -1 : 1);
 }
@@ -254,6 +292,7 @@ bool menuKeyPressed(WORD combo) {
 void render(HWND game, ULONGLONG now, const Snapshot& s) {
     std::vector<MenuRow> rows;
     const auto list = entries(s);
+    menu.selected=std::min(menu.selected,list.size()-1);
     const auto action = list.at(menu.selected).action;
     for (const auto& entry : list) rows.push_back(entry.row);
     std::wstring status = std::to_wstring(s.library->songs.size()) + L" 首歌曲   ·   " +
@@ -266,16 +305,22 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
         status = s.options.folder.native();
     else if (action == Action::Output)
         status = s.options.nativeAudio ? nativeAudioStatus() : L"自电台使用独立音源，切换模式前请先换台";
-    else if (menu.page == Page::Keys) status = L"快捷键只读 · self-radio/config.ini";
+    else if (menu.page == Page::Broadcast) {
+        const std::lock_guard lock(state.mutex);
+        status=state.streamStatus.empty() ? L"选中自电台后接入直播" : state.streamStatus;
+    }
     if (menu.naming) status = L"输入名称或 Ctrl+V 粘贴中文，回车保存";
     if (now < menu.expires) status = menu.info;
     drawSettings(game, TITLES[static_cast<int>(menu.page)], rows, menu.selected, status,
-        L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 返回", progress);
+        menu.page==Page::Main ? L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 关闭" :
+            L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 返回", progress);
 }
 
 }
 
 // ViceHook 在脚本线程派发按键，操作放到下一帧执行，避免回调里访问文件。
+bool settingsOpen() { return menu.active || state.panelRunning; }
+
 bool captureSettingsKey(DWORD key, WORD modifiers) {
     if (!menu.active) return false;
     if (state.panelRunning || key > 255) return true;
@@ -308,7 +353,19 @@ void updateSettings(HWND game, ULONGLONG now) {
     if (!menu.active || state.panelRunning) return;
     if (!game) { menu.input = 0; return; }
     blockUntil = now + 150;
-    const auto input = menu.input;
+    auto input = menu.input;
+    // 只在面板内补读 B，避免占用游戏的手柄快捷键。
+    XINPUT_STATE pad{};
+    bool down=false;
+    for (DWORD i=0;i<XUSER_MAX_COUNT;++i) {
+        if (XInputGetState(i,&pad)==ERROR_SUCCESS) {
+            down=(pad.Gamepad.wButtons & XINPUT_GAMEPAD_B)!=0;
+            break;
+        }
+    }
+    const bool forwarded=LOBYTE(input)==VK_GAMEPAD_B;
+    if (menu.back.poll(down,forwarded,now)) input=VK_GAMEPAD_B;
+    else if (forwarded) input=0;
     menu.input = 0;
     try {
         if (input) navigate(input, snapshot());

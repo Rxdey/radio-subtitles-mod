@@ -1,4 +1,5 @@
 #include "local-audio.h"
+#include "radio-gain.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -155,6 +156,12 @@ std::shared_ptr<AudioOutput> openOutput() {
     return output;
 }
 
+IXAudio2SourceVoice* openPcmVoice(const std::shared_ptr<AudioOutput>& output,const WAVEFORMATEX& format) {
+    IXAudio2SourceVoice* voice{};
+    require<OutputError>(output->engine->CreateSourceVoice(&voice,&format),"Create broadcast output");
+    return voice;
+}
+
 struct SongDecoder {
     ComPtr<IMFSourceReader> reader;
     Vorbis ogg{nullptr, stb_vorbis_close};
@@ -303,11 +310,12 @@ int AudioStream::update(int volume) {
     auto& audio = *impl_;
     XAUDIO2_VOICE_STATE state{};
     audio.source->GetState(&state);
-    require<OutputError>(audio.source->SetVolume(static_cast<float>(volume) / 100.0f), "Set music volume");
+    require<OutputError>(audio.source->SetVolume(static_cast<float>(std::clamp(volume,0,100)) / 100.0f), "Set music volume");
     for (int reads = 0; !audio.ended && state.BuffersQueued < audio.blocks.size() && reads < 32; ++reads) {
         auto& block = audio.blocks[audio.next];
         audio.decode(block);
         if (block.empty()) continue;
+        if (volume>100) RadioGain(volume).boostPcm(block,audio.format.nChannels);
         XAUDIO2_BUFFER buffer{};
         buffer.AudioBytes = static_cast<UINT32>(block.size());
         buffer.pAudioData = block.data();

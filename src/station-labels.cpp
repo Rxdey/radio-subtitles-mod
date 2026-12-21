@@ -32,7 +32,7 @@ StationForEntity stationForEntity{};
 std::atomic<std::uintptr_t> textType{};
 std::atomic<bool> wideText{};
 std::atomic<std::uintptr_t> base{};
-std::atomic<ULONGLONG> alive{};
+std::atomic<ULONGLONG> alive{}, queriedAt{};
 std::atomic<GameText*> labels[3]{};
 
 struct Label {
@@ -71,6 +71,7 @@ bool showSong(const void* handle) {
 
 unsigned WINAPI title(const void* handle) {
     if (!showSong(handle)) return originalTitle(handle);
+    queriedAt=GetTickCount64();
     return labels[1].load() ? songKeys.load().title() : 0;
 }
 
@@ -317,6 +318,27 @@ void observeWheelScene(ULONGLONG now, bool loading, bool gameplay) {
     if (const auto scene = wheelOwner().bridge.scene) scene(now, loading, gameplay);
 }
 
+extern "C" __declspec(dllexport) ULONGLONG WINAPI selfRadioLastTitleQuery() {
+    return queriedAt.load();
+}
+
+bool recentStationQuery() {
+    static const auto query=[]()->decltype(&selfRadioLastTitleQuery) {
+        const auto& owner=wheelOwner();
+        if (!owner.bridge.generation) return selfRadioLastTitleQuery;
+        HMODULE module{};
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(owner.bridge.tick),&module)) return nullptr;
+        return reinterpret_cast<decltype(&selfRadioLastTitleQuery)>(GetProcAddress(module,"selfRadioLastTitleQuery"));
+    }();
+    return query && GetTickCount64()-query()<350;
+}
+
+void changeBroadcastFeed(void* stream, PullAudio pull) {
+    const auto& bridge = wheelOwner().bridge;
+    if (bridge.change) bridge.change(bridge.generation, stream, pull);
+}
+
 void bindNativeStream(MixerStream* stream) {
     const auto& bridge = wheelOwner().bridge;
     if (bridge.change) bridge.change(bridge.generation, stream, AudioFeed::pullLocal);
@@ -330,8 +352,8 @@ void unbindNativeStream(MixerStream* stream) {
 WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& settings, const Playback& playback, bool paused) {
     const auto& owner = wheelOwner();
     const auto& track = playback.track;
-    const auto* song = track ? track->title.c_str() : "";
-    const auto* singer = track ? track->description.c_str() : "";
+    const auto* song = !playback.stationName.empty() ? playback.stationName.c_str() : track ? track->title.c_str() : "";
+    const auto* singer = !track ? "" : playback.stationName.empty() ? track->description.c_str() : track->title.c_str();
     WheelResult result{};
     BOOL recent = FALSE;
     if (owner.legacy) {

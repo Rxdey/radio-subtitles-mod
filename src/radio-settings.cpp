@@ -24,7 +24,7 @@ Settings legacySettings(const fs::path& dir) {
        >> result.speech >> result.localLyrics >> result.police;
     for (auto& key : result.keys) in >> key;
     if (!in || schema != "SelfRadio1" || quality < 0 || quality > 2 || name.empty() ||
-        result.volume < 0 || result.volume > 100) {
+        result.volume < 0 || result.volume > MAX_RADIO_VOLUME) {
         throw std::runtime_error("Invalid self-radio.cfg");
     }
     // 早期配置只支持独立播放，迁移时保留原有行为。
@@ -56,6 +56,8 @@ std::vector<Field> fields(const Settings& v) {
         {"Radio.Enabled", flag(v.enabled)}, {"Radio.Name", utf8(v.name)},
         {"Radio.Logo", utf8(v.logo.native())}, {"Radio.UnlockThrillbilly", flag(v.unlockClub)},
         {"Radio.AudioMode", v.nativeAudio ? "native" : "independent"},
+        {"Broadcast.Online",flag(v.online)}, {"Broadcast.Station",v.stationId},
+        {"Broadcast.ShowTitle",flag(v.streamInfo)}, {"Broadcast.Reconnect",flag(v.reconnect)},
         {"Music.Folder", utf8(v.folder.native())}, {"Music.Recursive", flag(v.recursive)},
         {"Music.Shuffle", flag(v.random)}, {"Music.RadioClock", flag(v.clock)},
         {"Music.Volume", std::to_string(v.volume)},
@@ -76,6 +78,8 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
     const auto value = lower(raw);
     constexpr std::pair<const char*, bool Settings::*> FLAGS[]{
         {"radio.enabled",&Settings::enabled}, {"radio.unlockthrillbilly",&Settings::unlockClub},
+        {"broadcast.online",&Settings::online}, {"broadcast.showtitle",&Settings::streamInfo},
+        {"broadcast.reconnect",&Settings::reconnect},
         {"music.recursive",&Settings::recursive}, {"music.shuffle",&Settings::random},
         {"music.radioclock",&Settings::clock}, {"metadata.usefilename",&Settings::useFilename},
         {"metadata.replaceunderscore",&Settings::replaceUnderscore}, {"subtitles.enabled",&Settings::subtitles},
@@ -90,7 +94,8 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
         else throw std::runtime_error("Invalid switch: " + key);
         return;
     }
-    if (key == "radio.name") {
+    if (key == "broadcast.station") v.stationId = raw;
+    else if (key == "radio.name") {
         v.name = wide(raw);
         if (v.name.empty() || v.name.size() > 48) throw std::runtime_error("Invalid radio name");
     } else if (key == "radio.logo") v.logo = wide(raw);
@@ -110,7 +115,7 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
         auto& percent = key == "music.volume" ? v.volume : v.ambientOpacity;
         const auto end = value.data() + value.size();
         const auto n = std::from_chars(value.data(), end, percent);
-        if (n.ec != std::errc{} || n.ptr != end || percent < 0 || percent > 100)
+        if (n.ec != std::errc{} || n.ptr != end || percent < 0 || percent > (key == "music.volume" ? MAX_RADIO_VOLUME : 100))
             throw std::runtime_error("Invalid percentage: " + key);
     } else throw std::runtime_error("Unknown config entry: " + key);
 }
@@ -176,9 +181,10 @@ void saveSettings(const fs::path& dir, const Settings& options) {
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << "; UTF-8  自电台与字幕。修改后请在设置中重新载入，或重启游戏。\n"
            "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 默认 native（切换到此模式需重启游戏），可选 independent。\n"
-           "; 音量 0 至 100。QualitySuffix 可选 keep / known / last。\n"
+           "; 音量 0 至 200，100 为原始音量。QualitySuffix 可选 keep / known / last。\n"
            "; Police 可单独关闭实验性警用字幕。PoliceCapture 仅用于诊断，会产生大量日志。\n"
            "; 背景调度 AmbientDispatch 可选 true / false，AmbientOpacity 设置黑底不透明度（0–100），不影响白字。\n"
+           "; Broadcast.Online 使用网络音源，Station 为频道 ID，ShowTitle 显示曲名，Reconnect 开启重连。\n"
            "; 快捷键只在此文件编辑，7 为主键盘，NumPad7 为数字小键盘。\n";
     std::string section;
     for (const auto& [key, value] : fields(options)) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "self-radio.h"
+#include "network-radio.h"
 #include <mutex>
 
 namespace radio_subtitles::local {
@@ -10,12 +11,15 @@ constexpr std::uint32_t STATION_ID = 0xA0D15E1F;
 struct Playback {
     std::shared_ptr<const SubtitleTrack> track;
     int positionMs = 0;
+    std::string stationName{};
 };
 
 struct Runtime {
     fs::path dir;
     std::mutex mutex;
     Settings settings;
+    std::shared_ptr<const net::Catalog> catalog = std::make_shared<net::Catalog>();
+    std::wstring streamStatus;
     std::shared_ptr<const Library> library = std::make_shared<Library>();
     Progress progress;
     std::wstring status;
@@ -45,6 +49,11 @@ bool onLocalKey(DWORD key, bool alt);
 Settings currentSettings();
 Playback currentPlayback();
 void beginScan(bool rebuild);
+void reloadStations();
+void switchSource();
+void stepStation(int step);
+void pollRadioControls(std::uintptr_t game, bool allowed, bool tuned);
+void changeBroadcastFeed(void* stream, BOOL (WINAPI* pull)(void*, unsigned, float*, float*, unsigned*) noexcept);
 bool startWorker(LPTHREAD_START_ROUTINE entry);
 WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& settings, const Playback& playback, bool paused);
 

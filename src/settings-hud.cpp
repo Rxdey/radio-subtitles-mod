@@ -60,7 +60,10 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
     c.text(title, TOP + .037f, 1.38f, WHITE);
     c.text(std::to_wstring(selected + 1) + L"  /  " + std::to_wstring(rows.size()), TOP + .049f, .78f, MUTED, true);
     float y = TOP + .093f;
-    for (std::size_t i = 0; i < rows.size(); ++i, y += ROW) {
+    // 较长的频道列表随选择滚动，保留底部说明区。
+    constexpr std::size_t PAGE_ROWS=15;
+    const auto first=selected>=PAGE_ROWS ? selected-PAGE_ROWS+1 : 0;
+    for (std::size_t i = first; i < (std::min)(rows.size(),first+PAGE_ROWS); ++i, y += ROW) {
         const auto& item = rows[i];
         const bool focus = i == selected;
         c.rect(y, ROW, focus ? ACCENT : 0x101A27EB);

@@ -13,6 +13,7 @@
 namespace radio_subtitles::local {
 
 namespace fs = std::filesystem;
+inline constexpr int MAX_RADIO_VOLUME = 200;
 
 enum class QualityMode { Keep, Known, Last };
 constexpr WORD CTRL_SHIFT = 0x0300;
@@ -42,6 +43,10 @@ struct Settings {
     bool ambient = true;
     int ambientOpacity = DEFAULT_AMBIENT_OPACITY;
     bool nativeAudio = true;
+    bool online = false;
+    bool streamInfo = true;
+    bool reconnect = true;
+    std::string stationId;
     std::array<WORD, 3> keys{CTRL_ALT | '7', CTRL_ALT | VK_LEFT, CTRL_ALT | VK_RIGHT};
     bool operator==(const Settings&) const = default;
 };

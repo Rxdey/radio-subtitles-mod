@@ -2,6 +2,7 @@
 
 #include "self-radio.h"
 #include <stdexcept>
+#include <xaudio2.h>
 
 namespace radio_subtitles::local {
 
@@ -36,6 +37,7 @@ private:
 
 class AudioOutput;
 std::shared_ptr<AudioOutput> openOutput();
+IXAudio2SourceVoice* openPcmVoice(const std::shared_ptr<AudioOutput>& output,const WAVEFORMATEX& format);
 
 class AudioStream {
 public:

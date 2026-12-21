@@ -40,14 +40,21 @@ ULONGLONG previewUntil = 0;
 radio_subtitles::SubtitleCatalog subtitleCatalog;
 radio_subtitles::SubtitlePanel panel;
 
-std::filesystem::path subtitlePath() {
+std::filesystem::path pluginDirectory() {
     std::array<wchar_t, 32768> path{};
     const auto capacity = static_cast<DWORD>(path.size());
     const DWORD length = GetModuleFileNameW(pluginModule, path.data(), capacity);
     if (length == 0 || length >= capacity) {
         throw std::runtime_error("Cannot determine the plugin directory.");
     }
-    return std::filesystem::path(path.data()).parent_path() / L"radio-subtitles.tsv";
+    return std::filesystem::path(path.data()).parent_path();
+}
+
+// 覆盖安装可能保留旧版同名字幕。两个数据文件分别优先读取新版路径。
+std::filesystem::path subtitleFile(const wchar_t* name) {
+    const auto root = pluginDirectory();
+    const auto file = root / L"self-radio" / name;
+    return std::filesystem::exists(file) ? file : root / name;
 }
 
 #ifndef RADIO_PUBLIC_BUILD
@@ -153,8 +160,8 @@ void runSubtitles() {
     bool announcePending = false;
     ULONGLONG visibleSince = 0;
     try {
-        local::startLocalRadio(subtitlePath().parent_path());
-        subtitleCatalog = radio_subtitles::loadSubtitleCatalog(subtitlePath());
+        local::startLocalRadio(pluginDirectory());
+        subtitleCatalog = radio_subtitles::loadSubtitleCatalog(subtitleFile(L"radio-subtitles.tsv"));
         announcePending = !subtitleCatalog.empty();
     } catch (const std::exception& error) {
         char message[256]{};
@@ -215,16 +222,16 @@ void runSubtitles() {
             {
                 const std::lock_guard lock(local::state.mutex);
                 options = local::state.settings;
-                available = options.enabled && !local::state.library->songs.empty() &&
-                    options.folder == local::state.library->root;
+                available = options.enabled && (options.online ? local::state.catalog->select(options.stationId) != nullptr :
+                    (!local::state.library->songs.empty() && options.folder == local::state.library->root));
             }
             const auto nextMode = police_runtime::select(options.subtitles, options.police, options.policeCapture);
             if (!policeInitialized || nextMode != policeMode) {
                 if (policeMode == police_runtime::Mode::Off && nextMode != police_runtime::Mode::Off) {
-                    radio_subtitles::loadPoliceReplies(subtitlePath().parent_path() / L"police-replies.tsv");
+                    radio_subtitles::loadPoliceReplies(subtitleFile(L"police-replies.tsv"));
                 }
                 if (nextMode == police_runtime::Mode::Diagnostics) {
-                    radio_subtitles::openMissingDispatchLog(subtitlePath().parent_path() / L"dispatch-missing.tsv");
+                    radio_subtitles::openMissingDispatchLog(pluginDirectory() / L"self-radio/dispatch-missing.tsv");
                 }
                 if (nextMode == police_runtime::Mode::Off) police = {};
                 if (policeMode == police_runtime::Mode::Off) policeResume = now;
@@ -250,6 +257,9 @@ void runSubtitles() {
             local::pollRadioProbe(gameBase, now, wheel.tuned, paused);
 #endif
         }
+        const bool inputAllowed=gameWindow && gameWindow==GetForegroundWindow() &&
+            !local::settingsOpen() && !radio_subtitles::playbackPaused(gameBase,reason);
+        local::pollRadioControls(gameBase,inputAllowed,wheelPlaying);
         const std::string_view block = reason ? reason : "";
         if (block != previousBlock) {
             char message[144]{};
@@ -323,7 +333,7 @@ void runSubtitles() {
                 if (displayedTrack) {
                     if (tuned) {
                         // 维持曲目和标题字符串的生命周期，避免换歌后仍引用后台的旧缓冲。
-                        panel.station = local::utf8(options.name);
+                        panel.station = localPlayback.stationName.empty() ? local::utf8(options.name) : localPlayback.stationName;
                         panel.headings = {radio_subtitles::layoutText(panel.station.c_str()),
                             radio_subtitles::layoutText(displayedTrack->title.c_str()),
                             radio_subtitles::layoutText(displayedTrack->description.c_str())};

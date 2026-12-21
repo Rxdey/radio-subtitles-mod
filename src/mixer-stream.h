@@ -1,5 +1,5 @@
 #pragma once
-#include "self-radio.h"
+#include "radio-gain.h"
 
 namespace radio_subtitles::local {
 
@@ -10,6 +10,10 @@ struct MixerBlock {
     std::array<float, MIX_FRAMES> left{};
     std::array<float, MIX_FRAMES> right{};
     unsigned valid = 0;
+    void applyVolume(int percent) noexcept {
+        const RadioGain gain(percent);
+        for (unsigned i=0;i<valid;++i) gain.apply(left[i],right[i]);
+    }
 };
 
 class MixerStream {

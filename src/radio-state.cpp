@@ -235,6 +235,12 @@ bool canReadRadio() {
     return true;
 }
 
+bool radioWheelOpen(std::uintptr_t gameBase) {
+    const auto table=readHudTable(gameBase);
+    return table && isHudComponentVisible(gameBase,*table,HUD_QUICK_SELECT) &&
+        !isHudComponentVisible(gameBase,*table,HUD_PAUSE_MENU) && !isHudComponentVisible(gameBase,*table,HUD_SHOP_MENU);
+}
+
 const char* subtitleBlockReason(std::uintptr_t gameBase) {
     if (isGameMenuOpen(gameBase)) {
         return "menu or map";
