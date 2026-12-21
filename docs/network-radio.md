@@ -1,5 +1,9 @@
 # 网络广播与 RadioManager 使用指南
 
+**简体中文** · [English](network-radio.en.md)
+
+在主列表左下角点击 **简体中文 / English** 切换管理器语言。游戏内通过 **Ctrl+Alt+7 → 语言 / Language** 切换插件语言。
+
 在车里或戴着耳机时，打开游戏原有的电台轮盘，选择自电台即可收听网络直播。**无需扫描本地曲库，也无需让 RadioManager 在后台运行。**
 
 ## 第一次收听
@@ -109,6 +113,7 @@
 
 | 文件 | 内容 |
 | --- | --- |
+| `manager-language.txt` | 手动选择的管理器语言，未设置时跟随插件 |
 | `stations.json` | 频道、分组、启用状态、切台顺序和连接方式 |
 | `network.json` | 全局代理、发现页连接方式、超时与缓冲 |
 | `config.ini` 的 `[Broadcast]` | 游戏音源、选中频道、曲名显示和自动重连 |

@@ -1,6 +1,10 @@
 # GTA VI 自电台与无线电字幕
 
-用游戏原有的电台轮盘切换本地音乐和网络直播，在屏幕右侧查看歌词、电台节目对白和警用无线电的中文字幕。原版电台和警用字幕在本地匹配，无需麦克风或在线语音识别。
+**简体中文** · [English](README.en.md)
+
+**切换语言**　插件和 RadioManager 均支持简体中文与英文。游戏内按 **Ctrl+Alt+7 → 语言 / Language**，用左右键切换，立即生效并保存。默认简体中文。管理器在主列表左下角点击 **简体中文 / English** 即可切换。首次使用跟随插件语言，手动切换后独立保存。
+
+用游戏原有的电台轮盘切换本地音乐和网络直播，在屏幕右侧查看歌词、电台节目对白和警用无线电字幕。原版电台和警用字幕在本地匹配，无需麦克风或在线语音识别。
 
 [下载最新版](https://github.com/Rxdey/radio-subtitles-mod/releases/latest) · [安装与升级](#安装与升级) · [自电台设置](#自电台设置) · [网络广播指南](docs/network-radio.md) · [常见问题](#常见问题) · [开发文档](https://github.com/Rxdey/radio-subtitles-mod/blob/main/DEVELOPMENT.md)
 
@@ -8,10 +12,19 @@
 
 - **自电台**　在车里或戴着耳机时，从电台轮盘选择自己的曲库。支持随机或顺序播放、同名 LRC 歌词、自定义电台名称和图标。
 - **网络广播**　在同一个自电台入口收听直播。使用随附的 RadioManager 发现、试听、收藏和管理频道，支持 MP3、AAC 和 HLS。
-- **原版电台与播客**　歌曲显示曲名、歌手和滚动歌词，保留当前句及前后各一句。有双语数据时同时显示两种语言。电台节目和播客只显示当前对白。
-- **警用无线电**　在歌词上方显示调度中心、现场警员和空警的中文通报。其他警情单独显示，可独立关闭。
+- **原版电台与播客**　歌曲显示曲名、歌手和滚动歌词，保留当前句及前后各一句。中文模式在有双语歌词时同时显示两种语言。电台节目和播客只显示当前对白。
+- **警用无线电**　在歌词上方显示调度中心、现场警员和空警的通报。其他警情单独显示，可独立关闭。
 
 ![游戏实景，屏幕右侧上方为警员与调度通报，下方为歌曲信息和歌词](docs/screenshots/ep_compressed.png)
+
+<details>
+<summary>查看英文界面与原文歌词</summary>
+
+![英文模式下的 Ni Le Cabe，右侧显示歌名、歌手和三行西班牙语原词](docs/screenshots/ep_en.png)
+
+英文模式保留歌曲的原始语言。图中的西班牙语歌词不会被翻译成英文。
+
+</details>
 
 ### 警用无线电的显示方式
 
@@ -24,7 +37,7 @@
 
 按 **Ctrl+Alt+7 → 字幕显示**，可单独关闭「警用无线电（实验）」或「背景调度」。黑色底板默认不透明度为 50%，调至 0% 仍保留白字。
 
-部分警员可能只匹配到了事件摘要。
+**英文模式**下，调度显示原始英文，警员与空警优先显示匹配的录音原文，方括号表示事件摘要。原版歌曲、节目和播客只显示原文，非英语对白保留原语言，缺少原文的行跳过。切换语言不会改变自电台的本地歌词、曲名或直播元信息。
 
 ## 安装与升级
 
@@ -54,7 +67,9 @@ mods/
     ├── radio-subtitles-licenses.txt
     ├── radio-subtitles-LICENSE.txt
     ├── radio-subtitles-README.md
+    ├── radio-subtitles-README.en.md
     ├── radio-network.md
+    ├── radio-network.en.md
     ├── default-logo.png
     └── RadioManager/
         ├── RadioManager.exe
@@ -78,7 +93,7 @@ mods/
 
 在「字幕显示」中可分别开关原版歌词、电台节目、播客、自电台歌词和警用无线电。「全部字幕」只控制本模组的字幕。
 
-![自电台设置面板，可选择音源、播放音量、本地音乐和网络广播](docs/screenshots/menu_compressed.png)
+![自电台英文设置面板，选中「语言 / Language」](docs/screenshots/menu_compressed.png)
 
 ## 自电台设置
 
@@ -93,7 +108,7 @@ mods/
 
 ![RadioManager 发现电台页面，左侧为收藏与分组，右侧可筛选、试听、检测连接和收藏频道](docs/screenshots/radio%20manager.png)
 
-图中为「发现电台」。新版还可以在列表底部输入页码，按回车直接跳转。
+图中为英文界面的「发现电台」（Discover）。点击左下角的「简体中文 / English」即可切回中文。列表底部可以输入页码，按回车跳转。
 
 **只有勾选的频道会出现在游戏里。** 在「全部收藏」里拖动频道左侧的六点手柄可调整切台顺序。游戏运行中改过频道、顺序或代理后，重新载入频道配置即可。
 
@@ -160,9 +175,12 @@ mods/
 <details>
 <summary>默认配置与改键规则</summary>
 
-配置文件使用 UTF-8。首次运行会尝试导入旧版配置。图标路径可相对配置文件，也可用绝对路径，留空关闭图标。
+配置文件使用 UTF-8。`[General]` 下的 `Language` 可填 `zh-CN` 或 `en-US`。首次运行会尝试导入旧版配置。图标路径可相对配置文件，也可用绝对路径，留空关闭图标。
 
 ```ini
+[General]
+Language=zh-CN
+
 [Radio]
 Enabled=true
 Name=Self Radio
@@ -209,7 +227,7 @@ NextTrack=Ctrl+Alt+Right
 
 三个快捷键都要保留，每项至少使用一个修饰键（Ctrl、Alt、Shift）。主键可用字母、数字、F1 至 F24、Left、Right、Up、Down、PageUp、PageDown、Home、End 或 NumPad0 至 NumPad9。
 
-不能设置重复组合，也不能使用 Insert、Esc、Alt+F4、Ctrl+Shift+F2、Ctrl+Shift+F4。恢复默认设置会保留音乐目录和快捷键。
+不能设置重复组合，也不能使用 Insert、Esc、Alt+F4、Ctrl+Shift+F2、Ctrl+Shift+F4。恢复默认设置会保留语言、音乐目录和快捷键。
 
 </details>
 

@@ -15,11 +15,11 @@ LocalizationPlus-Database-Radio-2026.12.7/GameSub/radio/subtitles.zh-Hans.sqlite
 LocalizationPlus-Database-Music-2026.12.7/GameSub/music/subtitles.zh-Hans.sqlite
 ```
 
-数据包放在其他位置时，可用 `-SubtitleDb` 和 `-MusicDb` 指定对应的 SQLite 文件。构建只读查询这两个库和各自目录下可选的 `tracks.sqlite`，将字幕与可用的歌名、演唱者、节目名和集数合并到 当前构建目录下的 `radio-subtitles.tsv`。仓库里的 `data/spoken-track-map.tsv` 只存音轨映射和节目类型。
+数据包放在其他位置时，可用 `-SubtitleDb` 和 `-MusicDb` 指定对应的 SQLite 文件。构建只读查询这两个库和各自目录下可选的 `tracks.sqlite`，将字幕与可用的歌名、演唱者、节目名和集数合并到 当前构建目录下的 `radio-subtitles.tsv`。仓库里的 `data/spoken-track-map.tsv` 只存音轨映射和节目类型。`@title` 保存节目原文标题，`@source` 保存双语行原文，`@raw` 保存中文模式无需重复展示的原文。更新插件时应同时更新两份 TSV。
 
 ## 警员与空警回复
 
-下载 [LocalizationPlus 警用无线电工作表](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/raw/refs/heads/main/worksheets/translation-kit.police_unified.zip)，将 ZIP 原样放到 `build/veyra-sample/translation-kit.police_unified.zip`，或通过 `-PoliceKit` 指定 ZIP 路径。构建使用 Node.js 和 Windows 自带的 `tar.exe` 流式读取工作表，只输出匹配的中文译文到 当前构建目录下的 `police-replies.tsv`。
+下载 [LocalizationPlus 警用无线电工作表](https://github.com/liusihang/GTAVI-LocalizationPlus-Translations/raw/refs/heads/main/worksheets/translation-kit.police_unified.zip)，将 ZIP 原样放到 `build/veyra-sample/translation-kit.police_unified.zip`，或通过 `-PoliceKit` 指定 ZIP 路径。构建使用 Node.js 和 Windows 自带的 `tar.exe` 流式读取工作表，将匹配的中文译文与 `source_text` 原文输出到当前构建目录下的 `police-replies.tsv`。
 
 生成器用 `audio_<bank>_<stream>` 关联录音，要求唯一匹配、字幕从零开始，且结束时间与采样时长相差不超过 1 毫秒。重复、缺失、时长异常或标为 `Central/heli dispatch` 的条目保留摘要。运行时按相同编号和时长查表，角色仍由原有规则判定。更换旧版插件后需完整重启游戏，让驻留的音频模块加载新版事件接口。
 
