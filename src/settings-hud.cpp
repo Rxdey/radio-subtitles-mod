@@ -1,4 +1,5 @@
 #include "settings-hud.h"
+#include "language.h"
 #include "hotkeys.h"
 #include "vicehook-api.h"
 
@@ -56,7 +57,7 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
     const Canvas c{unit, unit * .535f, .020f * unit / ratio};
     c.rect(TOP, .09f, 0x0B1B29F5);
     c.rect(TOP, .003f, ACCENT);
-    c.text(L"R A D I O    /    电台与字幕", TOP + .012f, .72f, ACCENT);
+    c.text(radio_ui::pick(L"R A D I O    /    电台与字幕", L"R A D I O    /    SUBTITLES"), TOP + .012f, .72f, ACCENT);
     c.text(title, TOP + .037f, 1.38f, WHITE);
     c.text(std::to_wstring(selected + 1) + L"  /  " + std::to_wstring(rows.size()), TOP + .049f, .78f, MUTED, true);
     float y = TOP + .093f;
@@ -75,8 +76,8 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
     c.rect(y, .104f, 0x091520F5);
     if (progress >= 0) c.rect(y, .003f, ACCENT, std::clamp(progress, 0.f, 1.f));
     // 单独保留选中项说明，扫描进度和临时提示只更新状态行。
-    c.text(rows.at(selected).description, y + .010f, .82f, WHITE);
-    c.text(clip(status, 29), y + .041f, .78f, ACCENT);
+    c.text(rows.at(selected).description, y + .010f, radio_ui::english ? .69f : .82f, WHITE);
+    c.text(clip(status, radio_ui::english ? 46 : 29), y + .041f, .78f, ACCENT);
     c.text(hint, y + .071f, .75f, MUTED);
 }
 

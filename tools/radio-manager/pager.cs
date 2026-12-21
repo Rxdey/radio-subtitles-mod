@@ -28,7 +28,7 @@ partial class Manager {
         var field=Field("PageInput");
         int target;
         if(!Int32.TryParse(field.Text.Trim(),out target) || target<1 || target>MAX_PAGE_INDEX+1) {
-            Label("Count").Text="请输入有效的正整数页码";
+            Label("Count").Text=I18n.Text("请输入有效的正整数页码");
             field.Focus();
             field.SelectAll();
             return;
@@ -49,7 +49,7 @@ partial class Manager {
             bool current=index==page;
             var button=new Button {
                 Content=(index+1).ToString(),MinWidth=30,Height=30,Padding=new Thickness(6,0,6,0),
-                Margin=new Thickness(1,0,1,0),ToolTip="第 "+(index+1)+" 页"
+                Margin=new Thickness(1,0,1,0),ToolTip=I18n.Text("第 ")+(index+1)+I18n.Text(" 页")
             };
             if(current) {
                 button.Style=(Style)window.FindResource("Accent");
@@ -63,7 +63,7 @@ partial class Manager {
         }
         bool canReturn=empty && lastNonempty>=0 && lastNonempty!=page;
         Show("ReturnPage",canReturn);
-        if(canReturn) Btn("ReturnPage").Content="返回第 "+(lastNonempty+1)+" 页";
+        if(canReturn) Btn("ReturnPage").Content=I18n.Text("返回第 ")+(lastNonempty+1)+I18n.Text(" 页");
     }
 
     // 只比较已缓存的相邻页，不为去重补发请求，也不改变服务端的分页偏移。

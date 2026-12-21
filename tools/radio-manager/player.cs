@@ -12,14 +12,14 @@ partial class Manager {
         Label("Status").ToolTip=text;
     }
     void Idle() {
-        Label("Playing").Text=playing==null ? "选择一个电台" : playing.Caption;
-        Status("准备就绪   ·   播放音量独立于游戏");
+        Label("Playing").Text=playing==null ? I18n.Text("选择一个电台") : playing.Caption;
+        Status(I18n.Text("准备就绪   ·   播放音量独立于游戏"));
     }
     void Stop() {
         ++generation;
         previewing=false;
         Btn("Play").IsEnabled=checking==null;
-        Btn("Play").Content="▶   播放";
+        Btn("Play").Content=I18n.Text("▶   播放");
     }
     void Toggle() {
         if(previewing) { Stop(); Idle(); return; }
@@ -48,9 +48,9 @@ partial class Manager {
         if(history.Count>80) history.RemoveAt(80);
         int ticket=++generation;
         previewing=true;
-        Btn("Play").Content="■   停止";
+        Btn("Play").Content=I18n.Text("■   停止");
         string name=current.Caption;
-        Status("正在连接…");
+        Status(I18n.Text("正在连接…"));
         var slider=Find<Slider>("Volume");
         volume=(int)slider.Value;
         Task.Run(()=>{
@@ -58,6 +58,7 @@ partial class Manager {
                 string last=null;
                 Audio.Run(input,(state,title,codec,live)=>{
                     if(ticket!=generation) return -1;
+                    state=I18n.Audio(state);
                     var line=String.IsNullOrEmpty(codec)?state:state+"   ·   "+codec;
                     if(last!=line+title) {
                         last=line+title;

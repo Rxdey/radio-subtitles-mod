@@ -20,7 +20,7 @@ sealed class RadioSignal : INotifyPropertyChanged {
     internal RadioSignal(string host,string route) {
         Host=host;
         Route=route;
-        Show("#B7BBD0","点击检测音频连接 · "+route);
+        Show("#B7BBD0",I18n.Text("点击检测音频连接 · ")+route);
     }
     internal void Show(string color,string hint) {
         Color=color;
@@ -50,9 +50,9 @@ sealed class RadioSignal : INotifyPropertyChanged {
             var message=new StringBuilder(1024);
             int code=ProbeRadio(input,()=>token.IsCancellationRequested || watch.ElapsedMilliseconds>=limit?1:0,message);
             if(token.IsCancellationRequested) return null;
-            if(code==2 || watch.ElapsedMilliseconds>=limit) result.Error="等待音频超时（"+(limit/1000)+" 秒）";
+            if(code==2 || watch.ElapsedMilliseconds>=limit) result.Error=I18n.Text("等待音频超时（")+(limit/1000)+I18n.Text(" 秒）");
             else if(code==0) result.Codec=message.ToString();
-            else result.Error=message.ToString();
+            else result.Error=I18n.Audio(message.ToString());
         } catch(Exception e) {
             Trace.WriteLine(e);
             result.Error=e.Message;
@@ -66,8 +66,8 @@ sealed class RadioSignal : INotifyPropertyChanged {
         long ms=result.Ms;
         bool fast=ms<=(hls?3000:1200),medium=ms<=(hls?6000:3000);
         string color=!Success?"#DB455A":fast?"#13996B":medium?"#C89807":"#EA7A22";
-        string info=Success?(fast?"快速":medium?"一般":"较慢")+" · 音频首帧 "+ms+" ms · "+result.Codec:
-            "检测失败 · "+ms+" ms · "+result.Error;
-        Show(color,info+"\n"+Route+" · "+Checked.ToLocalTime().ToString("HH:mm:ss")+" · 点击重新检测");
+        string info=Success?(fast?I18n.Text("快速"):medium?I18n.Text("一般"):I18n.Text("较慢"))+I18n.Text(" · 音频首帧 ")+ms+" ms · "+result.Codec:
+            I18n.Text("检测失败 · ")+ms+" ms · "+result.Error;
+        Show(color,info+"\n"+Route+" · "+Checked.ToLocalTime().ToString("HH:mm:ss")+I18n.Text(" · 点击重新检测"));
     }
 }

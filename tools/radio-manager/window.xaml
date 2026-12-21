@@ -113,6 +113,7 @@
      <Border Height="1" Background="#EBECF4" Margin="5,18"/>
      <DockPanel Margin="10,0,4,10"><Button DockPanel.Dock="Right" Content="＋" x:Name="NewGroup" Padding="6,3" Foreground="#6454D9" Background="#F1F0FA" ToolTip="新建分组"/><TextBlock Text="我的分组" Foreground="#838598" VerticalAlignment="Center" FontSize="12"/></DockPanel>
     </StackPanel>
+    <Button DockPanel.Dock="Bottom" x:Name="SwitchLanguage" Content="简体中文  /  English" FontWeight="SemiBold" Background="#EDEAFF" Foreground="#5443C0" Margin="0,5,0,3"/>
     <Button DockPanel.Dock="Bottom" x:Name="Settings" Style="{StaticResource Nav}" FontSize="14"><StackPanel Width="142" Orientation="Horizontal"><Path Width="22" Height="21" StrokeThickness="1.6" StrokeLineJoin="Round" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" Data="M1,5 L5,5 M10,5 L19,5 M1,15 L10,15 M15,15 L19,15 M7.5,2.5 A2.5,2.5 0 1 1 7.49,2.5 M12.5,12.5 A2.5,2.5 0 1 1 12.49,12.5"/><TextBlock Text="全局设置" Margin="12,0,0,0"/></StackPanel></Button>
     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Groups"/></ScrollViewer>
    </DockPanel>

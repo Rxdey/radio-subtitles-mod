@@ -7,6 +7,8 @@ $files = [ordered]@{
     'mods/self-radio/RadioManager/RadioManager.exe' = Join-Path $build 'RadioManager/RadioManager.exe'
     'mods/self-radio/RadioManager/RadioPreview.dll' = Join-Path $build 'RadioManager/RadioPreview.dll'
     'mods/self-radio/radio-network.md' = Join-Path $PSScriptRoot 'docs/network-radio.md'
+    'mods/self-radio/radio-network.en.md' = Join-Path $PSScriptRoot 'docs/network-radio.en.md'
+    'mods/self-radio/radio-subtitles-README.en.md' = Join-Path $PSScriptRoot 'README.en.md'
     'mods/radio-subtitles.asi' = Join-Path $build 'radio-subtitles.asi'
     'mods/self-radio/police-replies.tsv' = Join-Path $build 'police-replies.tsv'
     'mods/self-radio/radio-subtitles.tsv' = Join-Path $build 'radio-subtitles.tsv'
@@ -33,6 +35,13 @@ try {
     $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
     try {
         foreach ($entry in $files.GetEnumerator()) {
+            # 压缩包中的文档在同一目录，按发行文件名改写语言和指南链接。
+            if ($entry.Key.EndsWith('.md')) {
+                $content = [IO.File]::ReadAllText($entry.Value).Replace('](README', '](radio-subtitles-README').Replace('](docs/network-radio', '](radio-network').Replace('](network-radio', '](radio-network').Replace('](docs/screenshots/', '](https://github.com/Rxdey/radio-subtitles-mod/raw/main/docs/screenshots/')
+                $writer = [IO.StreamWriter]::new($zip.CreateEntry($entry.Key).Open())
+                try { $writer.Write($content) } finally { $writer.Dispose() }
+                continue
+            }
             $null = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $entry.Value, $entry.Key)
         }
     } finally {

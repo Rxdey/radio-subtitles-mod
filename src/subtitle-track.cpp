@@ -35,6 +35,7 @@ std::uint32_t readTrackHash(std::string_view& row, std::size_t lineNumber) {
 }
 
 void readTrackMetadata(SubtitleCatalog& catalog, std::string_view row, std::size_t lineNumber) {
+    const bool original=row.starts_with("@title\t");
     row.remove_prefix(METADATA_PREFIX.size());
     if (!row.starts_with("0x")) {
         throw std::runtime_error("Missing metadata track hash on line " + std::to_string(lineNumber));
@@ -42,8 +43,13 @@ void readTrackMetadata(SubtitleCatalog& catalog, std::string_view row, std::size
 
     auto& track = catalog[readTrackHash(row, lineNumber)];
     const auto separator = row.find('\t');
-    if (separator == std::string_view::npos || separator == 0 || !track.title.empty()) {
+    if (separator == std::string_view::npos || separator == 0 || !(original ? track.program : track.title).empty()) {
         throw std::runtime_error("Invalid or duplicate track metadata on line " + std::to_string(lineNumber));
+    }
+    if (original) {
+        track.program=row.substr(0,separator);
+        track.episode=row.substr(separator+1);
+        return;
     }
     track.title = row.substr(0, separator);
     auto description = row.substr(separator + 1);
@@ -88,7 +94,7 @@ SubtitleCatalog readSubtitleCatalog(std::istream& input) {
         }
 
         std::string_view row(line);
-        if (row.starts_with(METADATA_PREFIX)) {
+        if (row.starts_with(METADATA_PREFIX) || row.starts_with("@title\t")) {
             readTrackMetadata(catalog, row, lineNumber);
             continue;
         }
@@ -119,14 +125,16 @@ SubtitleCatalog readSubtitleCatalog(std::istream& input) {
         }
         constexpr std::string_view SOURCE_SEPARATOR = "\t@source\t";
         std::string_view original;
-        if (const auto separator = text.find(SOURCE_SEPARATOR); separator != std::string_view::npos) {
-            original = text.substr(separator + SOURCE_SEPARATOR.size());
+        const bool raw=text.find("\t@raw\t")!=text.npos;
+        const std::string_view marker=raw ? "\t@raw\t" : SOURCE_SEPARATOR;
+        if (const auto separator = text.find(marker); separator != std::string_view::npos) {
+            original = text.substr(separator + marker.size());
             text = text.substr(0, separator);
         }
         if (text.empty()) {
             throw std::runtime_error("Missing subtitle text on line " + std::to_string(lineNumber));
         }
-        cues.push_back({startMs, endMs, std::string(text), kind, std::string(original)});
+        cues.push_back({startMs, endMs, std::string(text), kind, std::string(original),raw});
     }
 
     bool hasSubtitles = false;

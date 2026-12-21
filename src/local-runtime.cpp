@@ -1,4 +1,5 @@
 #include "local-runtime.h"
+#include "language.h"
 #include "local-audio.h"
 #include "broadcast-player.h"
 #include "native-mixer.h"
@@ -46,13 +47,13 @@ DWORD WINAPI scanThread(void* module) {
         const std::lock_guard lock(state.mutex);
         state.library = next;
         state.audioFailed = false;
-        state.status = L"扫描完成 · " + std::to_wstring(next->songs.size()) + L" 首歌曲 · " +
-            std::to_wstring(next->withLyrics) + L" 首匹配歌词 · 跳过 " + std::to_wstring(state.progress.errors) + L" 首";
+        state.status = radio_ui::pick(L"扫描完成 · ", L"Scan done · ") + std::to_wstring(next->songs.size()) + radio_ui::pick(L" 首歌曲 · ", L" songs · ") +
+            std::to_wstring(next->withLyrics) + radio_ui::pick(L" 首匹配歌词 · 跳过 ", L" with lyrics · Skipped ") + std::to_wstring(state.progress.errors) + radio_ui::pick(L" 首", L" songs");
         state.toast = state.status;
         logError(utf8(state.status));
     } catch (const std::exception& error) {
         logError(error.what());
-        notify(state.cancel ? L"扫描已取消，已保留原索引" : L"扫描失败，已保留原索引。请检查目录和日志");
+        notify(state.cancel ? radio_ui::pick(L"扫描已取消，已保留原索引", L"Scan canceled. Previous index kept.") : radio_ui::pick(L"扫描失败，已保留原索引。请检查目录和日志", L"Scan failed. Previous index kept. Check the log."));
     }
     {
         const std::lock_guard lock(state.mutex);
@@ -134,7 +135,7 @@ public:
                 if (!fs::is_directory(library.root)) {
                     failed_ = library.songs.size();
                     logError("Music directory offline", library.root);
-                    notify(L"自电台目录不可用，请检查路径");
+                    notify(radio_ui::pick(L"自电台目录不可用，请检查路径", L"Music folder unavailable. Check the path."));
                     return {};
                 }
                 if (native_) {
@@ -187,7 +188,7 @@ public:
             // 设备不可用和解码失败分开处理，保留同一首歌与最后成功输出的位置。
             close();
             output_.reset();
-            if (!retryAt_) notify(L"自电台正在重新连接音频设备");
+            if (!retryAt_) notify(radio_ui::pick(L"自电台正在重新连接音频设备", L"Reconnecting audio device"));
             logError(std::string(error.what()) + ", retry same track in " + std::to_string(retryMs_) + " ms");
             retryAt_ = GetTickCount64() + retryMs_;
             retryMs_ = (std::min)(MAX_RETRY_MS, retryMs_ * 2);
@@ -196,7 +197,7 @@ public:
             logError(error.what(), song.file);
             close();
             order_.step(1);
-            if (++failed_ >= library.songs.size()) notify(L"没有可播放的音乐，请检查文件后重新扫描");
+            if (++failed_ >= library.songs.size()) notify(radio_ui::pick(L"没有可播放的音乐，请检查文件后重新扫描", L"No playable tracks. Check files and rescan."));
             return {};
         }
     }
@@ -269,7 +270,7 @@ DWORD WINAPI audioThread(void* module) {
         runPlayer();
     } catch (const std::exception& error) {
         logError(error.what());
-        notify(L"音频服务启动失败，请查看 ViceHook.log");
+        notify(radio_ui::pick(L"音频服务启动失败，请查看 ViceHook.log", L"Audio startup failed. See ViceHook.log"));
         const std::lock_guard lock(state.mutex);
         state.audioFailed = true;
     }
@@ -306,7 +307,7 @@ void beginScan(bool rebuild) {
     state.rebuild = rebuild;
     state.progress = {};
     state.scanning = startWorker(scanThread);
-    state.status = state.scanning ? L"正在查找音乐文件…" : L"无法启动扫描线程";
+    state.status = state.scanning ? radio_ui::pick(L"正在查找音乐文件…", L"Looking for music…") : radio_ui::pick(L"无法启动扫描线程", L"Could not start scan");
 }
 
 void startLocalRadio(const fs::path& dir) {
@@ -314,29 +315,30 @@ void startLocalRadio(const fs::path& dir) {
     state.dir = dir;
     try {
         state.settings = loadSettings(dir, true);
+        radio_ui::english=state.settings.english;
     } catch (const std::exception& error) {
         logError(error.what());
-        state.toast = state.status = L"配置无效，已使用默认值，请检查 ViceHook.log";
+        state.toast = state.status = radio_ui::pick(L"配置无效，已使用默认值，请检查 ViceHook.log", L"Invalid settings. Using defaults. See ViceHook.log");
     }
     try {
         if (!fs::exists(dir / CONFIG_FILE) && state.status.empty()) saveSettings(dir, state.settings);
     } catch (const std::exception& error) {
         logError(error.what(), dir / CONFIG_FILE);
-        state.toast = L"无法保存新配置，请检查目录权限";
+        state.toast = radio_ui::pick(L"无法保存新配置，请检查目录权限", L"Cannot save settings. Check folder permissions.");
     }
     logError("Settings shortcut: " + hotkeyText(state.settings.keys[0]));
     try {
         state.library = std::make_shared<Library>(readLibrary(dir));
     } catch (const std::exception& error) {
         logError(error.what());
-        state.toast = state.status = L"音乐索引损坏，请打开电台设置重建索引";
+        state.toast = state.status = radio_ui::pick(L"音乐索引损坏，请打开电台设置重建索引", L"Invalid music index. Rebuild it in Local music.");
     }
     try {
         state.catalog = std::make_shared<net::Catalog>(net::readCatalog(dir / "self-radio"));
-        if (state.catalog->skipped) state.toast = L"已跳过无效频道，请查看日志";
+        if (state.catalog->skipped) state.toast = radio_ui::pick(L"已跳过无效频道，请查看日志", L"Skipped invalid stations. See log.");
     } catch (const std::exception& error) {
         logError(error.what());
-        state.toast = L"网络电台配置无效，请检查后重新载入";
+        state.toast = radio_ui::pick(L"网络电台配置无效，请检查后重新载入", L"Invalid station settings. Check and reload.");
     }
     state.ready = true;
     logError("Settings ready, cached songs=" + std::to_string(state.library->songs.size()));
@@ -360,7 +362,7 @@ void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
     }
     if (channelStep && wheel.tuned) {
         try { stepStation(channelStep); }
-        catch (const std::exception& e) { logError(e.what()); toast=L"无法切换频道"; }
+        catch (const std::exception& e) { logError(e.what()); toast=radio_ui::pick(L"无法切换频道", L"Could not switch station"); }
     }
     if (!toast.empty()) showNotification(utf8(toast).c_str());
 }

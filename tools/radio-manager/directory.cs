@@ -36,7 +36,7 @@ static class RadioDirectory {
                 return Encoding.UTF8.GetString(data);
             } catch(IOException e) {Trace.WriteLine(e);failure=e;}
         }
-        throw new IOException("目录连接失败，请检查代理与网络。"+failure.Message,failure);
+        throw new IOException(I18n.Text("目录连接失败，请检查代理与网络。")+failure.Message,failure);
     }
     class Entry {
         public string name {get;set;}
@@ -62,11 +62,11 @@ static class RadioDirectory {
                 uri.UserInfo.Length>0 || String.IsNullOrWhiteSpace(row.name) || String.IsNullOrWhiteSpace(row.stationuuid)) continue;
             if(result.Any(s=>s.url==url || s.source==row.stationuuid)) continue;
             var format=row.hls==1?"HLS":(row.codec??"").ToUpperInvariant();
-            if(format=="UNKNOWN") format="直播";
+            if(format=="UNKNOWN") format=I18n.Text("直播");
             var tags=String.Join(" · ",(row.tags??"").Split(',').Where(x=>x.Length>0).Take(3));
             var desc=String.Join("   /   ",new[]{row.countrycode,tags,row.bitrate>0?row.bitrate+" kbps":""}.Where(x=>!String.IsNullOrEmpty(x)));
             result.Add(new Station{id="rb-"+row.stationuuid,name=row.name.Trim(),url=url,source=row.stationuuid,
-                format=format,description=desc,Heart="♡  收藏"});
+                format=format,description=desc,Heart=I18n.Text("♡  收藏")});
         }
         return result;
     }

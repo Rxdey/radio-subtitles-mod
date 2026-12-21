@@ -21,7 +21,7 @@ constexpr float RIGHT_X = 0.975f;
 constexpr float HEADING_Y = 0.493f;
 constexpr float HEADING_STEP = 0.014f;
 constexpr std::array HEADING_SIZES{0.0104f, 0.0115f, 0.0096f};
-constexpr float ACTIVE_ROW_Y = 0.588f;
+constexpr float LYRIC_HEADER_GAP = 0.015f;
 constexpr float SPEECH_ROW_Y = 0.555f;
 constexpr float ROW_STEP = 0.036f;
 constexpr float ACTIVE_SIZE = 0.0165f;
@@ -154,13 +154,22 @@ struct LyricRow {
     float step;
 };
 
-LyricRow measureRow(const SubtitlePanel& panel, std::size_t i, float focus, float aspect) {
+float lyricsTop(const SubtitlePanel& panel) {
+    // 从最后一项有效标题起算，缺少歌手时也不预留空行。
+    for (auto i = panel.headings.size(); i > 0; --i) {
+        if (panel.headings[i - 1].text)
+            return HEADING_Y + static_cast<float>(i - 1) * HEADING_STEP + HEADING_SIZES[i - 1] + LYRIC_HEADER_GAP;
+    }
+    return HEADING_Y;
+}
+
+LyricRow measureRow(SubtitlePanel::RowMetrics line, float focus, float aspect) {
+    if (!line.visible) return {};
     const float size = std::lerp(NEIGHBOR_SIZE, ACTIVE_SIZE, focus);
     const float secondary = std::lerp(NEIGHBOR_ORIGINAL_SIZE, ORIGINAL_SIZE, focus);
-    const auto& line = panel.lines[i];
-    const bool wrap = !line.splitText[0].empty() && line.width * size * aspect > MAX_LINE_WIDTH;
+    const bool wrap = line.wrapWidth * size * aspect > MAX_LINE_WIDTH;
     const float body = wrap ? MAX_BODY_HEIGHT : size * 1.21f;
-    const float extra = panel.originals[i].text ? secondary * 1.16f : 0;
+    const float extra = line.bilingual ? secondary * 1.16f : 0;
     return {size, secondary, body, body + extra + ROW_GAP};
 }
 
@@ -168,11 +177,11 @@ void drawLyrics(std::vector<SubtitleDraw>& draws, const SubtitlePanel& panel, fl
     const float elapsed = static_cast<float>(now - (std::min)(now, panel.rollStartedAt));
     const float remaining = panel.rollStartedAt ? (std::max)(0.f, 1.f - elapsed / ROLL_DURATION_MS) : 0.f;
     const float progress = 1.f - remaining * remaining;
-    const float anchor = panel.singleLineSpeech ? SPEECH_ROW_Y : ACTIVE_ROW_Y;
-    const std::array rows{measureRow(panel, 0, 1.f - progress, aspect), measureRow(panel, 1, progress, aspect),
-                          measureRow(panel, 2, 0.f, aspect)};
-    // 当前句固定在基线上。上一句按自身实际高度向上排，下一句紧跟当前句，单语不留空行。
-    const float previousY = anchor - rows[0].step * progress;
+    const float top = panel.singleLineSpeech ? SPEECH_ROW_Y : lyricsTop(panel);
+    const std::array rows{measureRow(panel.metrics(0), 1.f - progress, aspect), measureRow(panel.metrics(1), progress, aspect),
+                          measureRow(panel.metrics(2), 0.f, aspect)};
+    // 首条可见歌词紧跟标题。切句时从旧的当前句位置上滚，兼容单双语交替。
+    const float previousY = top + measureRow(panel.outgoing, 0.f, aspect).step * (1.f - progress);
     const float currentY = previousY + rows[0].step;
     const std::array y{previousY, currentY, currentY + rows[1].step};
     const float previous = panel.previousHighlighted ? 255.f : DIMMED_CURRENT_ALPHA;

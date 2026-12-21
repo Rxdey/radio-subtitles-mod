@@ -20,6 +20,7 @@ constexpr WORD CTRL_SHIFT = 0x0300;
 constexpr WORD CTRL_ALT = 0x0600;
 
 struct Settings {
+    bool english = false;
     fs::path folder;
     std::wstring name = L"Self Radio";
     fs::path logo = L"logo.png";

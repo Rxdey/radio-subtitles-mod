@@ -9,6 +9,7 @@
 #include <iostream>
 #include "police-subtitles.h"
 #include "police-replies.h"
+#include "language.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -203,6 +204,15 @@ bool checkReplies() {
     if (!verify(wrong, std::string("警员 | ") + policeCaptionFor(NAME))) return false;
     std::ofstream(file, std::ios::app) << "audio_43991d000_0875c6db\t1611\t重复\n";
     if (loadPoliceReplies(file) || policeReplyFor(first)) return false;
+    std::ofstream(file) << "audio_id\tduration_ms\tzh_hans\tsource_text\n"
+        << "audio_43991d000_0875c6db\t1611\t第一条\tFirst response\n";
+    radio_ui::english=true;
+    if (!loadPoliceReplies(file) || !policeReplyFor(first) ||
+        std::string_view(policeReplyFor(first))!="First response" ||
+        !policeCaptionFor(NAME) || policeCaptionFor(NAME)[0]!='[' ||
+        formatPoliceCaption(PoliceSpeaker::Air,{"Copy",{}}).text!="Air | Copy") return false;
+    radio_ui::english=false;
+    if (std::string_view(policeReplyFor(first))!="第一条") return false;
     std::filesystem::remove(file);
     return !loadPoliceReplies(file) && !policeReplyFor(second);
 }
@@ -256,6 +266,12 @@ bool checkAmbient() {
     std::snprintf(event.text.data(), event.text.size(), "All units please be advised.");
     dispatchEvents.push_back(event);
     subs.poll(game, 61000, 0, true, true, 55);
+    radio_ui::english=true;
+    PoliceSubtitles original;
+    original.poll(game,61000,0,true,true,55);
+    const auto raw=original.display(61000);
+    if (!raw[0].text || std::string_view(raw[0].text)!="Dispatch | All units please be advised.") return false;
+    radio_ui::english=false;
     const auto updated = subs.display(61000);
     if (!updated[0].ambient || !updated[0].text || std::string_view(updated[0].text).find("7-2-4") != std::string_view::npos ||
         std::abs(updated[0].backgroundOpacity - .55f) > .001f || !updated[1].text || updated[2].text) return false;

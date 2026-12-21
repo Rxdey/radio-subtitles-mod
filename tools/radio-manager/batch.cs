@@ -7,7 +7,7 @@ using System.Linq;
 partial class Manager {
     void SetupOrder() {
         var sort=Box("Sort");
-        sort.ItemsSource=new[]{"切台顺序","名称 A → Z","名称 Z → A","按分组","已启用优先","倒序"};
+        sort.ItemsSource=new[]{I18n.Text("切台顺序"),I18n.Text("名称 A → Z"),I18n.Text("名称 Z → A"),I18n.Text("按分组"),I18n.Text("已启用优先"),I18n.Text("倒序")};
         sort.SelectedIndex=0;
         sort.SelectionChanged+=(s,e)=>{
             if(loading || view!="Library") return;
@@ -31,14 +31,14 @@ partial class Manager {
     void UpdateSort() {
         bool active=view=="Library" && !moving;
         list.Tag=ManualOrder()?"manual":null;
-        if(active) Label("Sub").Text=Box("Sort").SelectedIndex==0?LIBRARY_HINT:"当前仅调整浏览顺序，选择「切台顺序」可手动拖动。";
+        if(active) Label("Sub").Text=Box("Sort").SelectedIndex==0?LIBRARY_HINT:I18n.Text("当前仅调整浏览顺序，选择「切台顺序」可手动拖动。");
         Show("Sort",active);
         Show("ApplySort",active && Box("Sort").SelectedIndex>0 && visible.Count>1);
         Show("Search",view=="Discover");
     }
     // 只改筛选结果占用的槽位，其他分组和搜索未命中的频道不移动。
     void SaveOrder() {
-        ApplyOrder(visible.ToList(),"已保存当前 "+visible.Count+" 个频道的切台顺序");
+        ApplyOrder(visible.ToList(),I18n.Text("已保存当前 ")+visible.Count+I18n.Text(" 个频道的切台顺序"));
     }
     void ApplyOrder(List<Station> order,string message) {
         var included=new HashSet<Station>(order);
@@ -61,9 +61,9 @@ partial class Manager {
         var chosen=catalog.Rows.Where(s=>picked.Contains(s.id)).ToArray();
         if(chosen.Length==0) return;
         int hidden=chosen.Count(s=>!visible.Contains(s));
-        var summary=String.Join("、",chosen.Take(4).Select(s=>s.Caption))+(chosen.Length>4?" 等":"");
-        string extra=hidden==0?"":"\n包含当前筛选未显示的 "+hidden+" 个频道。";
-        if(Confirm("从收藏删除这 "+chosen.Length+" 个频道？\n"+summary+extra+"\n分组和其他频道将保留。"))
+        var summary=String.Join("、",chosen.Take(4).Select(s=>s.Caption))+(chosen.Length>4?I18n.Text(" 等"):"");
+        string extra=hidden==0?"":I18n.Text("\n包含当前筛选未显示的 ")+hidden+I18n.Text(" 个频道。");
+        if(Confirm(I18n.Text("从收藏删除这 ")+chosen.Length+I18n.Text(" 个频道？\n")+summary+extra+I18n.Text("\n分组和其他频道将保留。")))
             DeleteConfirmed(chosen);
     }
     void DeleteConfirmed(Station[] chosen) {
@@ -71,6 +71,6 @@ partial class Manager {
         var removed=new HashSet<Station>(chosen);
         EndMove(false);
         Change(()=>catalog.Rows.RemoveAll(removed.Contains));
-        Notice("已删除 "+removed.Count+" 个收藏频道",()=>Restore(before));
+        Notice(I18n.Text("已删除 ")+removed.Count+I18n.Text(" 个收藏频道"),()=>Restore(before));
     }
 }

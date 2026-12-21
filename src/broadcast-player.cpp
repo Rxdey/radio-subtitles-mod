@@ -1,4 +1,5 @@
 #include "broadcast-player.h"
+#include "language.h"
 #include "settings-hud.h"
 #include "local-audio.h"
 #include "vicehook-api.h"
@@ -14,6 +15,20 @@ BOOL WINAPI pullBroadcast(void* data,unsigned tick,float* left,float* right,unsi
     *count=block.valid;
     return TRUE;
 }
+// 网络层状态同时供桌面试听使用，在展示时转换语言。
+std::string streamLabel(const std::string& line) {
+    if (!radio_ui::english) return line;
+    if (line.starts_with("缓冲中")) return "Buffering"+line.substr(sizeof("缓冲中")-1);
+    if (line.starts_with("播放中")) return "Playing"+line.substr(sizeof("播放中")-1);
+    if (line.starts_with("重新连接中")) return "Reconnecting"+line.substr(sizeof("重新连接中")-1);
+    if (line.starts_with("正在连接")) return "Connecting"+line.substr(sizeof("正在连接")-1);
+    if (line.starts_with("等待重连 · ")) return "Retrying · "+line.substr(sizeof("等待重连 · ")-1);
+    if (line.starts_with("连接失败 · ")) return "Connection failed · "+line.substr(sizeof("连接失败 · ")-1);
+    if (line.starts_with("音频服务错误 · ")) return "Audio error · "+line.substr(sizeof("音频服务错误 · ")-1);
+    if (line.starts_with("重新缓冲中")) return "Rebuffering"+line.substr(sizeof("重新缓冲中")-1);
+    return line;
+}
+
 void status(std::wstring line) {
     const std::lock_guard lock(state.mutex);
     state.streamStatus=std::move(line);
@@ -50,7 +65,7 @@ Playback BroadcastPlayer::tick(const std::shared_ptr<const net::Catalog>& catalo
         stream_->volume(options.volume);
         if (monitor_) monitor_->pump(*stream_);
         const auto info=stream_->info();
-        const auto line=info.live ? (options.streamInfo ? info.title : "") : info.status;
+        const auto line=info.live ? (options.streamInfo ? info.title : "") : streamLabel(info.status);
         if (!track_ || line!=previous_) {
             auto track=std::make_shared<SubtitleTrack>();
             const auto separator=line.find(" - ");
@@ -61,12 +76,12 @@ Playback BroadcastPlayer::tick(const std::shared_ptr<const net::Catalog>& catalo
             track_=std::move(track);
             previous_=line;
         }
-        status(wide(info.status)+(info.codec.empty() ? L"" : L" · "+wide(info.codec)));
+        status(wide(streamLabel(info.status))+(info.codec.empty() ? L"" : L" · "+wide(info.codec)));
         return {track_,0,channel->name};
     } catch(const std::exception& e) {
         stop();
         logError(e.what());
-        status(L"广播输出失败，正在重试");
+        status(radio_ui::pick(L"广播输出失败，正在重试", L"Audio unavailable. Retrying…"));
         retryAfter_=now+4000;
         return {};
     }
@@ -77,7 +92,7 @@ void reloadStations() {
     const std::lock_guard lock(state.mutex);
     state.catalog=catalog;
     state.audioFailed=false;
-    state.toast=L"已载入 "+std::to_wstring(catalog->stations.size())+L" 个频道，跳过 "+std::to_wstring(catalog->skipped)+L" 个";
+    state.toast=radio_ui::pick(L"已载入 ", L"Loaded ")+std::to_wstring(catalog->stations.size())+radio_ui::pick(L" 个频道，跳过 ", L" stations. Skipped ")+std::to_wstring(catalog->skipped)+radio_ui::pick(L" 个", L".");
 }
 
 void stepStation(int step) {
@@ -88,7 +103,7 @@ void stepStation(int step) {
         return;
     }
     const auto* next=state.catalog->select(v.stationId,step);
-    if (!next) { showNotification("没有启用的网络频道"); return; }
+    if (!next) { showNotification(radio_ui::pick("没有启用的网络频道", "No enabled stations")); return; }
     v.stationId=next->id;
     applySettings(v);
     showNotification(next->name.c_str());
@@ -99,17 +114,17 @@ void switchSource() {
     if (v.online) {
         const std::lock_guard lock(state.mutex);
         if (state.library->songs.empty() || v.folder!=state.library->root) {
-            state.toast=L"请先扫描本地音乐目录";
+            state.toast=radio_ui::pick(L"请先扫描本地音乐目录", L"Scan your music folder first");
             return;
         }
     }
     v.online=!v.online;
     if (v.online) {
         const auto* c=state.catalog->select(v.stationId);
-        if (!c) { showNotification("请先启用网络频道"); return; }
+        if (!c) { showNotification(radio_ui::pick("请先启用网络频道", "Enable a station first")); return; }
         v.stationId=c->id;
     }
     applySettings(v);
-    showNotification(v.online ? "自电台 · 网络广播" : "自电台 · 本地音乐");
+    showNotification(v.online ? radio_ui::pick("自电台 · 网络广播", "Self Radio · Internet Radio") : radio_ui::pick("自电台 · 本地音乐", "Self Radio · Local Music"));
 }
 }

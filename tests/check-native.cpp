@@ -427,6 +427,7 @@ void checkOptions() {
     options.ambientOpacity = 65;
     options.podcast = false;
     options.name = L"星河 #7";
+    options.english = true;
     options.volume = 200;
     options.logo = L"新图标.png";
     options.unlockClub = true;

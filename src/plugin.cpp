@@ -12,6 +12,7 @@
 #include "station-label.h"
 #include "subtitle-overlay.h"
 #include "subtitle-track.h"
+#include "language.h"
 #include "subtitle-window.h"
 #include "vicehook-api.h"
 
@@ -134,23 +135,26 @@ void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) 
 void setPanelHeadings(radio_subtitles::SubtitlePanel& targetPanel, const radio_subtitles::SubtitleTrack& track,
                       std::uint32_t stationHash) {
     if (track.instrumental) {
-        targetPanel.headings = {radio_subtitles::layoutText("纯音乐")};
+        targetPanel.headings = {radio_subtitles::layoutText(radio_ui::pick("纯音乐", "Instrumental"))};
         return;
     }
 
     targetPanel.singleLineSpeech = track.cues.front().kind != radio_subtitles::SubtitleKind::Music;
-    const char* category = targetPanel.singleLineSpeech ? nullptr : "音乐";
+    const char* category = targetPanel.singleLineSpeech ? nullptr : radio_ui::pick("音乐", "Music");
+    const bool original=radio_ui::english && targetPanel.singleLineSpeech;
+    const auto& name=original ? track.program : track.title;
+    const auto& episode=original ? track.episode : track.description;
     targetPanel.headings = {
         radio_subtitles::layoutText(category),
-        radio_subtitles::layoutText(track.title.empty() ? radio_subtitles::stationName(stationHash) : track.title.c_str()),
-        radio_subtitles::layoutText(track.description.c_str()),
+        radio_subtitles::layoutText(name.empty() ? (radio_ui::english ? "Radio" : radio_subtitles::stationName(stationHash)) : name.c_str()),
+        radio_subtitles::layoutText(episode.c_str()),
     };
 }
 
 void announceLoaded(WORD shortcut) {
     const auto key = local::hotkeyText(shortcut);
     logLine(("Radio Subtitles v" RADIO_VERSION " loaded, settings: " + key).c_str());
-    showNotification(("自电台与无线电字幕 v" RADIO_VERSION " 已加载  |  设置 " + key).c_str());
+    showNotification((radio_ui::pick("自电台与无线电字幕 v" RADIO_VERSION " 已加载  |  设置 ", "Radio Subtitles v" RADIO_VERSION " loaded  |  Settings ") + key).c_str());
 }
 
 void runSubtitles() {
@@ -171,29 +175,32 @@ void runSubtitles() {
     logLine("[RadioSubtitles] Ctrl+Shift+F2 previews subtitles.");
 
     const auto gameBase = reinterpret_cast<std::uintptr_t>(getGameBase());
-    static const auto preview = [] {
-        radio_subtitles::SubtitlePanel result;
-        result.headings = {radio_subtitles::layoutText("音乐"), radio_subtitles::layoutText("字幕预览"),
-                           radio_subtitles::layoutText("右侧三句样式")};
-        result.lines = {radio_subtitles::layoutText("上一句歌词 ♪"), radio_subtitles::layoutText("当前歌词 ♪"),
-                        radio_subtitles::layoutText("下一句歌词 ♪")};
-        result.originals = {radio_subtitles::layoutText("Previous lyric"), radio_subtitles::layoutText("Current lyric"),
-                            radio_subtitles::layoutText("Next lyric")};
-        return result;
-    }();
-    using radio_subtitles::PoliceSpeaker;
-    static const auto airPreview = radio_subtitles::formatPoliceCaption(
-        PoliceSpeaker::Air, {"［空中警组正在跟踪目标］", {}});
-    static const auto officerPreview = radio_subtitles::formatPoliceCaption(
-        PoliceSpeaker::Officer, {"［报告失去嫌疑人踪迹］", {}});
-    static const auto dispatchPreview = radio_subtitles::formatPoliceCaption(
-        PoliceSpeaker::Dispatch,
-        radio_subtitles::localizeDispatchText("Getting reports of an assault at Kalaga Reservoir."));
-    static const radio_subtitles::PoliceDisplay POLICE_PREVIEW{{
-        {officerPreview.text.c_str(), 0.85f, officerPreview.variables, PoliceSpeaker::Officer},
-        {dispatchPreview.text.c_str(), 1.0f, dispatchPreview.variables, PoliceSpeaker::Dispatch},
-        {airPreview.text.c_str(), 1.0f, airPreview.variables, PoliceSpeaker::Air},
-    }};
+    auto drawPreview=[](HWND gameWindow,bool showPolice,ULONGLONG now) {
+        const auto preview = [] {
+            radio_subtitles::SubtitlePanel result;
+            result.headings = {radio_subtitles::layoutText(radio_ui::pick("音乐", "Music")), radio_subtitles::layoutText(radio_ui::pick("字幕预览", "Subtitle preview")),
+                               radio_subtitles::layoutText(radio_ui::pick("右侧三句样式", "Three-line layout"))};
+            result.lines = {radio_subtitles::layoutText(radio_ui::pick("上一句歌词 ♪", "Previous lyric ♪")), radio_subtitles::layoutText(radio_ui::pick("当前歌词 ♪", "Current lyric ♪")),
+                            radio_subtitles::layoutText(radio_ui::pick("下一句歌词 ♪", "Next lyric ♪"))};
+            if (!radio_ui::english) result.originals = {radio_subtitles::layoutText("Previous lyric"), radio_subtitles::layoutText("Current lyric"),
+                                radio_subtitles::layoutText("Next lyric")};
+            return result;
+        }();
+        using radio_subtitles::PoliceSpeaker;
+        const auto airPreview = radio_subtitles::formatPoliceCaption(
+            PoliceSpeaker::Air, {radio_ui::pick("［空中警组正在跟踪目标］", "[Tracking target]"), {}});
+        const auto officerPreview = radio_subtitles::formatPoliceCaption(
+            PoliceSpeaker::Officer, {radio_ui::pick("［报告失去嫌疑人踪迹］", "[Suspect lost]"), {}});
+        const auto dispatchPreview = radio_subtitles::formatPoliceCaption(
+            PoliceSpeaker::Dispatch,
+            radio_ui::english ? radio_subtitles::DispatchText{"Getting reports of an assault at Kalaga Reservoir.",{}} : radio_subtitles::localizeDispatchText("Getting reports of an assault at Kalaga Reservoir."));
+        const radio_subtitles::PoliceDisplay POLICE_PREVIEW{{
+            {officerPreview.text.c_str(), 0.85f, officerPreview.variables, PoliceSpeaker::Officer},
+            {dispatchPreview.text.c_str(), 1.0f, dispatchPreview.variables, PoliceSpeaker::Dispatch},
+            {airPreview.text.c_str(), 1.0f, airPreview.variables, PoliceSpeaker::Air},
+        }};
+        radio_subtitles::drawSubtitle(gameWindow, preview, showPolice ? POLICE_PREVIEW : radio_subtitles::PoliceDisplay{}, now);
+    };
     static const radio_subtitles::SubtitlePanel emptyPanel;
     radio_subtitles::PoliceSubtitles police;
     const radio_subtitles::SubtitleTrack* displayedTrack = nullptr;
@@ -204,6 +211,7 @@ void runSubtitles() {
     ULONGLONG resumeAfter = 0;
     std::shared_ptr<const radio_subtitles::SubtitleTrack> localTrack;
     auto options = local::currentSettings();
+    bool english=options.english;
     auto policeMode = police_runtime::Mode::Off;
     bool policeInitialized = false;
     ULONGLONG policeResume = 0;
@@ -213,6 +221,16 @@ void runSubtitles() {
         const ULONGLONG now = GetTickCount64();
         const HWND gameWindow = findGameWindow(now);
         local::updateSettings(gameWindow == GetForegroundWindow() ? gameWindow : nullptr, now);
+        // 切换语言后废弃已排版的文字，不改变播放时间或本地歌词。
+        if (english!=radio_ui::english.load()) {
+            english=radio_ui::english.load();
+            panel={};
+            displayedTrack=nullptr;
+            displayedCues={};
+            police.clear();
+            nextRead=0;
+            nextLocal=0;
+        }
         const char* reason = radio_subtitles::subtitleBlockReason(gameBase);
         local::observeWheelScene(now, reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW,
                                 reason == nullptr);
@@ -349,16 +367,15 @@ void runSubtitles() {
                 const auto cues = radio_subtitles::cueWindowAt(*displayedTrack, *radio.seconds, displayedCues);
                 if (cues.current != displayedCues.current || cues.previous != displayedCues.previous ||
                     cues.next != displayedCues.next) {
-                    panel.lines = {
-                        radio_subtitles::layoutCueText(cues.previous ? cues.previous->text.c_str() : nullptr),
-                        radio_subtitles::layoutCueText(cues.current ? cues.current->text.c_str() : nullptr),
-                        radio_subtitles::layoutCueText(cues.next ? cues.next->text.c_str() : nullptr),
-                    };
+                    panel.outgoing = panel.metrics(0);
+                    const bool sourceOnly=english && !tuned;
                     const std::array rows{cues.previous, cues.current, cues.next};
                     for (std::size_t i = 0; i < rows.size(); ++i) {
                         const auto* cue = rows[i];
+                        panel.lines[i]=radio_subtitles::layoutCueText(!cue ? nullptr :
+                            sourceOnly ? cue->original.c_str() : cue->text.c_str());
                         panel.originals[i] = radio_subtitles::layoutText(
-                            cue && cue->original != cue->text ? cue->original.c_str() : nullptr);
+                            cue && !sourceOnly && !cue->sourceOnly && cue->original!=cue->text ? cue->original.c_str() : nullptr);
                     }
                     // 原本在下方的下一句沿同一列向上进入当前句位置。
                     const bool advance = cues.highlighted && cues.current == displayedCues.next &&
@@ -382,7 +399,7 @@ void runSubtitles() {
         if (!gameWindow || IsIconic(gameWindow)) {
             radio_subtitles::hideSubtitleWindow();
         } else if (options.subtitles && now < previewUntil) {
-            radio_subtitles::drawSubtitle(gameWindow, preview, options.police ? POLICE_PREVIEW : radio_subtitles::PoliceDisplay{}, now);
+            drawPreview(gameWindow,options.police,now);
         } else if (displayedTrack || policeLines.front().text) {
             radio_subtitles::drawSubtitle(gameWindow, displayedTrack ? panel : emptyPanel, policeLines, now);
         } else {

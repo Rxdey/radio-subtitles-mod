@@ -83,7 +83,8 @@ SELECT track_hash, start_ms, end_ms,
        || CASE WHEN length(original) > 0 AND original <> text
                        AND NOT (substr(original, 1, 1) = '[' AND substr(original, -1) = ']')
                        AND NOT (substr(text, 1, 1) = '[' AND substr(text, -1) = ']')
-               THEN char(9) || '@source' || char(9) || original ELSE '' END
+               THEN char(9) || '@source' || char(9) || original
+               WHEN length(original)>0 THEN char(9) || '@raw' || char(9) || original ELSE '' END
        || CASE WHEN kind <> '' THEN char(9) || kind ELSE '' END
 FROM normalized
 WHERE length(text) > 0
@@ -188,6 +189,15 @@ SELECT track_hash, name,
        END, 0
 FROM programs
 "@
+# 英文界面使用节目原名，集数缺少标题时直接显示编号。
+$originalPrograms = @"
+WITH mapping(track_hash, audio_id, kind) AS (VALUES $($spokenValues -join ', '))
+SELECT mapping.track_hash,
+       coalesce(nullif(json_extract(info,'$.official_program_names.en'),''),json_extract(info,'$.refs[0].program'),'Radio'),
+       coalesce(nullif(json_extract(info,'$.official_titles.en'),''),nullif(json_extract(info,'$.display_title'),''),
+                'Episode ' || json_extract(info,'$.episode_number')), 0
+FROM mapping JOIN tracks ON tracks.id=mapping.audio_id
+"@
 $musicMetadataSource = @'
 SELECT '0x' || upper(id),
        coalesce(nullif(json_extract(info, '$.display_title'), ''), json_extract(info, '$.title')),
@@ -202,7 +212,29 @@ try {
     # SQLite 输出按 UTF-8 读取，避免简中文本经过 Windows 默认代码页。
     [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
     $spokenRows = @(Export-SubtitleRows -Database $SubtitleDb -SourceQuery $spokenSource)
-    $musicRows = @(Export-SubtitleRows -Database $MusicDb -SourceQuery $musicSource)
+    # 仅处理原版歌词原文列里已知的中文音效标注，保留非英语歌词和中文主行。
+    $annotations = @{
+        '（喘' = '[Breathing]'; '声）' = '[Breathing]'
+        '(女声持续吟唱)' = '[Female vocals]'; '(女声吟唱延续)' = '[Female vocals continue]'
+        "(男声主歌段，发音含'bona'等)" = '[Male verse]'; "(主歌段，含'bona'类发音)" = '[Verse]'
+        '(主歌延续)' = '[Verse continues]'; '(主歌后半)' = '[Second half of verse]'
+        '(女声呼应与男声钩句)' = '[Female response and male hook]'; '(钩句与呼应)' = '[Hook and response]'
+        '(尾声吟唱段)' = '[Outro vocals]'; '(尾声延续)' = '[Outro continues]'
+        '[非语言人声采样]' = '[Vocal sample]'; '[非语言人声采样重复]' = '[Repeated vocal sample]'
+        'La啦 la啦啦。' = 'La la la la la.'
+    }
+    $musicRows = @(foreach ($row in (Export-SubtitleRows -Database $MusicDb -SourceQuery $musicSource)) {
+        if ($row -match '@(source|raw)\t[^\t]*[一-龥]') {
+            $cols = $row.Split("`t")
+            $source = $cols[5]
+            if ($annotations.ContainsKey($source)) { $source = $annotations[$source] }
+            $cols[5] = $source.Replace('[消音]', '[bleep]').Replace('(女声呼应段)', '[Female response]')
+            $row = $cols -join "`t"
+        }
+        $row
+    })
+    $originalRows = @(Export-TrackMetadata -SubtitleDatabase $SubtitleDb -SourceQuery $originalPrograms |
+        ForEach-Object { $_ -replace '^@track', '@title' })
     $metadata = @(Export-TrackMetadata -SubtitleDatabase $SubtitleDb -SourceQuery $spokenMetadataSource) +
                 @(Export-TrackMetadata -SubtitleDatabase $MusicDb -SourceQuery $musicMetadataSource)
 } finally {
@@ -235,7 +267,7 @@ foreach ($row in $musicRows) {
 $metadataRows = @($metadata | Where-Object {
     $catalogHashes.Contains($_.Substring(7, 10)) -or $_.EndsWith("`t@instrumental")
 })
-Set-Content -LiteralPath $trackPath -Encoding utf8NoBOM -Value ($metadataRows + $subtitleRows)
+Set-Content -LiteralPath $trackPath -Encoding utf8NoBOM -Value ($metadataRows + $originalRows + $subtitleRows)
 
 # 将第三方源码固定到已核对的版本，首次构建下载，之后直接复用本地副本。
 function Get-BuildSource([string]$Name, [string]$Uri, [string]$Digest) {

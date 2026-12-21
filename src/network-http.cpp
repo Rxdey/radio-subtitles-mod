@@ -1,4 +1,5 @@
 #include "network-hls.h"
+#include "language.h"
 #include <curl/curl.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -29,7 +30,7 @@ std::string systemProxy(bool tls) {
     GlobalFree(c.lpszAutoConfigUrl);
     GlobalFree(c.lpszProxy);
     GlobalFree(c.lpszProxyBypass);
-    if (spec.empty() && automatic) throw std::runtime_error("当前系统使用 PAC，请改用手动代理");
+    if (spec.empty() && automatic) throw std::runtime_error(radio_ui::pick("当前系统使用 PAC，请改用手动代理", "PAC is unsupported. Use a manual proxy."));
     std::string_view scheme=tls ? "https" : "http";
     auto text=utf8(spec);
     std::string_view rest=text;
@@ -46,12 +47,12 @@ std::string systemProxy(bool tls) {
 }
 std::string proxy(const Station& s,const Options& o,std::string_view url) {
     if (s.proxy=="inherit" && !o.enabled) return {};
-    if (s.proxy=="proxy" && o.mode=="direct") throw std::runtime_error("请先配置代理服务器");
+    if (s.proxy=="proxy" && o.mode=="direct") throw std::runtime_error(radio_ui::pick("请先配置代理服务器", "Set up a proxy server first."));
     const auto& mode=(s.proxy=="inherit" || s.proxy=="proxy") ? o.mode : s.proxy;
     if (mode=="direct") return {};
     if (mode=="system") {
         auto endpoint=systemProxy(url.starts_with("https:"));
-        if (endpoint.empty()) throw std::runtime_error("未配置 Windows 手动代理");
+        if (endpoint.empty()) throw std::runtime_error(radio_ui::pick("未配置 Windows 手动代理", "No Windows manual proxy set."));
         return endpoint;
     }
     return (mode=="http" ? "http://" : "socks5h://")+o.host+":"+std::to_string(o.port);

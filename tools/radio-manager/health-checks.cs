@@ -19,8 +19,8 @@ partial class Manager {
         if(mode=="inherit" && groupRule!=null) {
             mode=groupRule.mode;
         }
-        if(mode=="direct" || (mode=="inherit" && !global.enabled)) return "直连";
-        return global.mode=="system"?"系统设置":"全局代理 · "+global.mode;
+        if(mode=="direct" || (mode=="inherit" && !global.enabled)) return I18n.Text("直连");
+        return global.mode=="system"?I18n.Text("系统设置"):I18n.Text("全局代理 · ")+global.mode;
     }
     RadioSignal SignalFor(Station row) {
         var saved=catalog.Match(row);
@@ -53,7 +53,7 @@ partial class Manager {
         if(checking==null) return;
         checking.Cancel();
         Btn("CancelChecks").IsEnabled=false;
-        Label("Count").Text="正在取消检测…";
+        Label("Count").Text=I18n.Text("正在取消检测…");
     }
     void LockChecks(bool busy) {
         foreach(string id in new[]{"Sidebar","HeadBar","SearchBar","Filters","Batch","MoveBar","Pages","Undo","Prev","Next"})
@@ -86,7 +86,7 @@ partial class Manager {
         var rule=saved==null?null:catalog.Route(saved.group);
         var current=saved??row;
         var net=catalog.Net;
-        signal.Show("#4484EF","正在等待音频首帧 · "+signal.Route);
+        signal.Show("#4484EF",I18n.Text("正在等待音频首帧 · ")+signal.Route);
         var result=await Task.Run(()=>RadioSignal.Measure(current,net,rule,token));
         if(token.IsCancellationRequested || result==null) {
             signal.Show(color,hint);
@@ -96,7 +96,7 @@ partial class Manager {
         if(!signal.Success) failed++;
         var progress=Find<ProgressBar>("CheckBar");
         progress.Value=++completed;
-        Label("Count").Text="检测中   "+completed+" / "+progress.Maximum+"    ·    失败 "+failed;
+        Label("Count").Text=I18n.Text("检测中   ")+completed+" / "+progress.Maximum+I18n.Text("    ·    失败 ")+failed;
     }
     async void CheckStations(Station single) {
         if(checking!=null || moving || (single==null && view!="Library")) return;
@@ -108,7 +108,7 @@ partial class Manager {
             if(single==null) rows.RemoveAll(s=>s.Signal.Success && s.Signal.Checked>DateTime.UtcNow.AddMinutes(-30));
             int cached=total-rows.Count;
             if(rows.Count==0) {
-                Label("Count").Text=total==0?"当前没有可检测的频道":"全部连接已在 30 分钟内检测成功，点击信号图标可重新检测";
+                Label("Count").Text=total==0?I18n.Text("当前没有可检测的频道"):I18n.Text("全部连接已在 30 分钟内检测成功，点击信号图标可重新检测");
                 return;
             }
             LockChecks(true);
@@ -116,10 +116,10 @@ partial class Manager {
             var progress=Find<ProgressBar>("CheckBar");
             progress.Maximum=rows.Count;
             progress.Value=0;
-            Label("Count").Text="检测中   0 / "+rows.Count;
+            Label("Count").Text=I18n.Text("检测中   0 / ")+rows.Count;
             await RunChecks(rows,s=>CheckOne(s,source.Token),source.Token);
-            Label("Count").Text=(source.IsCancellationRequested?"已取消":"检测完成")+"    ·    成功 "+(completed-failed)+
-                "    ·    失败 "+failed+(cached>0?"    ·    缓存 "+cached:"");
+            Label("Count").Text=(source.IsCancellationRequested?I18n.Text("已取消"):I18n.Text("检测完成"))+I18n.Text("    ·    成功 ")+(completed-failed)+
+                I18n.Text("    ·    失败 ")+failed+(cached>0?I18n.Text("    ·    缓存 ")+cached:"");
         } catch(Exception ex) {Error(ex);}
         finally {
             checking=null;

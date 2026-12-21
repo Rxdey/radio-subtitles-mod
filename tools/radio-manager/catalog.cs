@@ -18,12 +18,12 @@ class Station {
     public string description { get; set; }
     public string source { get; set; }
     public string format { get; set; }
-    [ScriptIgnore] public string Kind { get { return String.IsNullOrEmpty(source)?"自定义":"Radio Browser"; } }
+    [ScriptIgnore] public string Kind { get { return String.IsNullOrEmpty(source)?I18n.Text("自定义"):"Radio Browser"; } }
     [ScriptIgnore] public string Summary { get { return String.IsNullOrWhiteSpace(description)?Kind:description; } }
-    [ScriptIgnore] public string Badge { get { return String.IsNullOrEmpty(format)?"直播":format; } }
+    [ScriptIgnore] public string Badge { get { return String.IsNullOrEmpty(format)?I18n.Text("直播"):format; } }
     [ScriptIgnore] public bool Moving {get;set;}
     [ScriptIgnore] public bool Picked {get;set;}
-    [ScriptIgnore] public string GroupLabel { get {return group+"  ▾";} }
+    [ScriptIgnore] public string GroupLabel { get {return I18n.Group(group)+"  ▾";} }
     [ScriptIgnore] public string Hint {get;set;}
     [ScriptIgnore] public bool Local {get;set;}
     [ScriptIgnore] public string Heart { get; set; }
@@ -41,7 +41,7 @@ class Station {
         copy.headers=new Dictionary<string,string>(headers);
         return copy;
     }
-    [ScriptIgnore] public string Caption { get { return String.IsNullOrWhiteSpace(name) ? "未命名频道" : name; } }
+    [ScriptIgnore] public string Caption { get { return String.IsNullOrWhiteSpace(name) ? I18n.Text("未命名频道") : name; } }
     public Station() {
         enabled=true; proxy="inherit"; headers=new Dictionary<string,string>();
         name=""; url=""; group=Catalog.DEFAULT; description="";source="";format="";
@@ -74,7 +74,7 @@ static class Audio {
     static extern int Preview(string input,Report callback,StringBuilder error);
     internal static void Run(string input,Report callback) {
         var error=new StringBuilder(1024);
-        if (Preview(input,callback,error)!=0) throw new InvalidDataException(error.ToString());
+        if (Preview(input,callback,error)!=0) throw new InvalidDataException(I18n.Audio(error.ToString()));
     }
     internal static string Validate(Station station, Network network,ProxyRule groupProxy=null) {
         var input=new JavaScriptSerializer().Serialize(new {station,network,groupProxy});
@@ -96,14 +96,14 @@ class Catalog {
     string Read(string file) {
         var path=Path.Combine(Folder,file);
         if (!File.Exists(path)) return null;
-        if (new FileInfo(path).Length>2097152) throw new InvalidDataException(file+" 超过 2 MB");
+        if (new FileInfo(path).Length>2097152) throw new InvalidDataException(file+I18n.Text(" 超过 2 MB"));
         return File.ReadAllText(path,new UTF8Encoding(false,true));
     }
     T Load<T>(string file) where T:class,new() {
         var data=originals[file]=Read(file);
         if (data==null) return new T();
         var item=json.Deserialize<T>(data);
-        if (item==null) throw new InvalidDataException(file+" 格式无效");
+        if (item==null) throw new InvalidDataException(file+I18n.Text(" 格式无效"));
         return item;
     }
     internal Catalog(string folder) {
@@ -120,8 +120,8 @@ class Catalog {
                 Net.discoveryMode=(bool)legacy?"proxy":Net.proxy.enabled?"direct":"inherit";
         }
         if(Net.discoveryMode!="inherit" && Net.discoveryMode!="direct" && Net.discoveryMode!="proxy")
-            throw new InvalidDataException("发现页代理模式无效");
-        if(Net.version!=1 || user.version!=1) throw new InvalidDataException("配置版本不支持");
+            throw new InvalidDataException(I18n.Text("发现页代理模式无效"));
+        if(Net.version!=1 || user.version!=1) throw new InvalidDataException(I18n.Text("配置版本不支持"));
         Rows=user.stations;
         if(!Groups.Contains(DEFAULT)) Groups.Insert(0,DEFAULT);
         foreach(var s in Rows) {
@@ -143,7 +143,7 @@ class Catalog {
     }
     internal void Group(string previous,string next) {
         if(previous==DEFAULT || next=="" || (next!=null && Groups.Contains(next)))
-            throw new InvalidDataException("分组名称不可重复或为空，默认分组不能修改");
+            throw new InvalidDataException(I18n.Text("分组名称不可重复或为空，默认分组不能修改"));
         if(previous==null) Groups.Add(next);
         else {
             var rule=Route(previous);
@@ -156,7 +156,7 @@ class Catalog {
     }
     void Validate() {
         if (Rows.Count>4096 || Rows.Select(s=>s.id).Distinct().Count()!=Rows.Count)
-            throw new InvalidDataException("频道编号重复或收藏超过 4096 个");
+            throw new InvalidDataException(I18n.Text("频道编号重复或收藏超过 4096 个"));
         var test=new Station{id="check",name="test",url="http://localhost/"};
         Audio.Validate(test,Net);
         foreach(var rule in user.groupProxies.Values) Audio.Validate(test,Net,rule);
@@ -179,10 +179,10 @@ class Catalog {
     internal void Save() {
         Validate();
         foreach(var pair in originals)
-            if(Read(pair.Key)!=pair.Value) throw new IOException(pair.Key+" 已被外部修改，请重新打开目录");
+            if(Read(pair.Key)!=pair.Value) throw new IOException(pair.Key+I18n.Text(" 已被外部修改，请重新打开目录"));
         var stations=json.Serialize(user);
         var network=json.Serialize(Net);
-        if(Encoding.UTF8.GetByteCount(stations)>2097152) throw new IOException("频道列表超过 2 MB");
+        if(Encoding.UTF8.GetByteCount(stations)>2097152) throw new IOException(I18n.Text("频道列表超过 2 MB"));
         Directory.CreateDirectory(Folder);
         if(originals[NETWORK]!=network) Write(NETWORK,network);
         if(originals[USER]!=stations) Write(USER,stations);

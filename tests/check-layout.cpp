@@ -64,6 +64,9 @@ void checkLayout() {
     render(1000);
     const auto singleGap = item("当前句").top - item("上一句").top;
     const auto anchor = item("当前句").top;
+    const auto top = item("上一句").top;
+    const auto gap = top - item("歌手").top - item("歌手").size;
+    expect(gap > .010f && gap < .020f, "Compact header gap");
     expect(captured.size() == 12 && singleGap < 0.025f, "Compact single-language rows");
     expect(item("歌手").size < item("自电台").size && item("自电台").size < item("歌名").size &&
            item("歌名").size == 0.0115f, "Header hierarchy");
@@ -71,11 +74,12 @@ void checkLayout() {
 
     panel.originals = {layoutText("Previous"), layoutText("Current"), layoutText("Next")};
     render(1100);
-    expect(captured.size() == 18 && std::abs(item("当前句").top - anchor) < 0.00001f, "Fixed center");
+    expect(captured.size() == 18 && std::abs(item("上一句").top - top) < .00001f && item("当前句").top > anchor + .01f, "Bilingual header gap");
     expect(item("Previous").top > item("上一句").top && item("Current").top > anchor &&
            item("Next").top > item("下一句").top, "Bilingual positions");
-    expect(item("Previous").size < item("Current").size && anchor - item("上一句").top > singleGap,
+    expect(item("Previous").size < item("Current").size && item("当前句").top - item("上一句").top > singleGap,
            "Bilingual spacing");
+    panel.outgoing = panel.metrics(0);
     panel.originals[0] = {};
     render(1200);
     expect(captured.size() == 16 && std::abs(anchor - item("上一句").top - singleGap) < 0.00001f,
@@ -90,6 +94,17 @@ void checkLayout() {
         expect(item("上一句").top + item("上一句").size * 1.15f < current.top, "Previous overlap");
         if (t != 1200) expect(item("Current").top + item("Current").size < item("下一句").top, "Next overlap");
     }
+
+    panel.rollStartedAt = 0;
+    panel.lines[0] = {};
+    render(1500);
+    expect(std::abs(item("当前句").top - top) < .00001f, "No blank previous row");
+    panel.headings[2] = {};
+    render(1600);
+    expect(item("当前句").top < top - .01f, "No empty artist slot");
+    panel.singleLineSpeech = true;
+    render(1700);
+    expect(std::abs(item("当前句").top - .555f) < .00001f, "Speech position unchanged");
 }
 }
 

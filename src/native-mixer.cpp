@@ -1,4 +1,5 @@
 #include "native-frame.h"
+#include "language.h"
 #include "../diagnostics/police-audio.h"
 #include "vicehook-api.h"
 
@@ -20,7 +21,7 @@ std::atomic<std::uintptr_t> diagnosticBase{};
 #endif
 std::atomic<ULONGLONG> expires{}, lastFrame{};
 std::atomic<unsigned> calls{}, written{}, silent{}, rejected{};
-const wchar_t* statusText = L"等待原生音频初始化";
+const wchar_t* statusText = radio_ui::pick(L"等待原生音频初始化", L"Initializing native audio");
 constexpr std::uintptr_t FRAME_RVA = 0x34EB0;
 
 BYTE WINAPI generate(void* wave) {
@@ -97,8 +98,8 @@ void report(const NativeTarget& target, ULONGLONG now) {
     if (hits != previous) lastHit = now;
     previous = hits;
     if (target.station) {
-        statusText = lastHit && now - lastHit < 2000 ? L"自电台 · 已写入游戏混音"
-            : L"等待有效声道，可切回独立播放";
+        statusText = lastHit && now - lastHit < 2000 ? radio_ui::pick(L"自电台 · 已写入游戏混音", L"Native mix active")
+            : radio_ui::pick(L"等待有效声道，可切回独立播放", L"No channel. Try independent output.");
         if (now < next) return;
     }
 #ifndef RADIO_PUBLIC_BUILD
@@ -121,7 +122,7 @@ void report(const NativeTarget& target, ULONGLONG now) {
 
 bool prepareNativeMixer(std::uintptr_t game) {
     static const bool ready = install(game);
-    if (!ready) statusText = L"原生接口不可用，请切回独立播放";
+    if (!ready) statusText = radio_ui::pick(L"原生接口不可用，请切回独立播放", L"Native audio unavailable. Use independent output.");
     return ready;
 }
 
@@ -163,14 +164,14 @@ void routeNativeAudio(std::uintptr_t game, WheelResult status, const NativeTarge
     }
     if (enable) return;
     switch (status) {
-    case WheelResult::Shared: statusText = L"音源编号被共享，已停止替换"; break;
-    case WheelResult::SwitchAway: statusText = L"请先切到其他电台，再切回自电台"; break;
-    case WheelResult::Incompatible: statusText = L"无法确认自电台音源，请切回独立播放"; break;
-    case WheelResult::Selected: statusText = L"自电台 · 等待游戏分配音源"; break;
-    case WheelResult::Available: statusText = L"请在轮盘选择自电台"; break;
-    case WheelResult::Disabled: statusText = L"原生不可用，请完整重启或改用独立播放"; break;
-    case WheelResult::Waiting: statusText = L"等待电台初始化，若在 VCRR 请先换台"; break;
-    default: statusText = L"等待电台或游戏恢复播放"; break;
+    case WheelResult::Shared: statusText = radio_ui::pick(L"音源编号被共享，已停止替换", L"Shared source. Audio replacement stopped."); break;
+    case WheelResult::SwitchAway: statusText = radio_ui::pick(L"请先切到其他电台，再切回自电台", L"Switch away from Self Radio and back."); break;
+    case WheelResult::Incompatible: statusText = radio_ui::pick(L"无法确认自电台音源，请切回独立播放", L"Unknown source. Try independent output."); break;
+    case WheelResult::Selected: statusText = radio_ui::pick(L"自电台 · 等待游戏分配音源", L"Waiting for an audio source"); break;
+    case WheelResult::Available: statusText = radio_ui::pick(L"请在轮盘选择自电台", L"Select Self Radio on the wheel"); break;
+    case WheelResult::Disabled: statusText = radio_ui::pick(L"原生不可用，请完整重启或改用独立播放", L"Restart or use independent output."); break;
+    case WheelResult::Waiting: statusText = radio_ui::pick(L"等待电台初始化，若在 VCRR 请先换台", L"Waiting for radio. Switch away from VCRR."); break;
+    default: statusText = radio_ui::pick(L"等待电台或游戏恢复播放", L"Waiting for playback"); break;
     }
 }
 

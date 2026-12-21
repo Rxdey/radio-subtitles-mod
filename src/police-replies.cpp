@@ -1,4 +1,5 @@
 #include "police-replies.h"
+#include "language.h"
 #include "vicehook-api.h"
 
 #include <charconv>
@@ -12,7 +13,7 @@ namespace radio_subtitles {
 namespace {
 struct Reply {
     unsigned duration;
-    std::string text;
+    std::string text, original;
 };
 
 // 字幕表由脚本线程持有，音频回调只传递资源编号。
@@ -21,8 +22,9 @@ std::unordered_map<std::string, Reply> replies;
 void parseReply(const std::string& line) {
     const auto first = line.find('\t');
     const auto second = line.find('\t', first + 1);
+    const auto third=line.find('\t',second+1);
     if (!line.starts_with("audio_") || first == line.npos || second == line.npos ||
-        second + 1 >= line.size() || line.find('\t', second + 1) != line.npos) {
+        second + 1 >= line.size() || third==second+1 || (third!=line.npos && line.find('\t',third+1)!=line.npos)) {
         throw std::runtime_error("Malformed reply row");
     }
     unsigned duration = 0;
@@ -36,7 +38,7 @@ void parseReply(const std::string& line) {
         !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), nullptr, 0)) {
         throw std::runtime_error("Invalid reply text");
     }
-    if (!replies.emplace(line.substr(0, first), Reply{duration, text}).second) {
+    if (!replies.emplace(line.substr(0, first), Reply{duration, line.substr(second+1,third-second-1),third==line.npos ? "" : line.substr(third+1)}).second) {
         throw std::runtime_error("Duplicate reply ID");
     }
 }
@@ -55,7 +57,7 @@ bool loadPoliceReplies(const std::filesystem::path& path) {
             ++row;
             if (line.empty() || line.front() == '#') continue;
             if (!header) {
-                if (line != "audio_id\tduration_ms\tzh_hans") throw std::runtime_error("Invalid reply header");
+                if (line != "audio_id\tduration_ms\tzh_hans" && line != "audio_id\tduration_ms\tzh_hans\tsource_text") throw std::runtime_error("Invalid reply header");
                 header = true;
                 continue;
             }
@@ -82,6 +84,7 @@ const char* policeReplyFor(const PoliceRadioEvent& event) {
     // 构建端按毫秒四舍五入，播放端按毫秒向下取整。
     const auto duration = found->second.duration;
     if (duration < event.durationMs || duration - event.durationMs > 1) return nullptr;
+    if (radio_ui::english) return found->second.original.empty() ? nullptr : found->second.original.c_str();
     return found->second.text.c_str();
 }
 }

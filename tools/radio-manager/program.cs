@@ -105,6 +105,7 @@ partial class Manager {
         Screenshot((FrameworkElement)app.window.Content,"settings.png");
         app.Panel("Home");
         CheckInteractions(app,dir);
+        CheckLanguage();
         app.Edit(app.catalog.Rows[0]);
         app.Field("NameField").Text="新频道";
         app.SaveEdit();
@@ -115,6 +116,21 @@ partial class Manager {
         try { Audio.Validate(demo,data.Net); throw new Exception("Credential header accepted"); }
         catch(InvalidDataException e){Trace.WriteLine(e);}
         File.WriteAllText("check.txt","Verified RadioManager UI, favorites, group isolation, filtered toggles, group proxy, moves, batch deletion, filtered sorting, undo, persistent cache, headers and conflicts");
+    }
+    static void CheckLanguage() {
+        var dir=Scratch();
+        File.WriteAllText(Path.Combine(dir,"config.ini"),"[General]\nLanguage=en-US\n");
+        I18n.Load(dir);
+        var en=new Manager(dir,true);
+        Require(en.window.Title=="Self Radio · Radio Manager" && en.Label("Heading").Text=="Favorites","English UI");
+        Require(I18n.Audio("播放中")=="Playing" && en.Filter("Language","language")=="","English discovery defaults");
+        en.Edit(null);
+        Require((string)en.Box("Group").SelectedItem=="Default group","Group display");
+        en.Panel("Home");
+        Screenshot((FrameworkElement)en.window.Content,"english.png");
+        I18n.Switch(dir);
+        I18n.Load(dir);
+        Require(!I18n.English && en.catalog.Groups.Single()==Catalog.DEFAULT,"Independent language");
     }
     static void CheckLegacyRoutes() {
         string dir=Scratch();
@@ -181,6 +197,7 @@ partial class Manager {
             else if(test) Check();
             else if(probe) Probe();
             else {
+                I18n.Load(args.Length>0?args[0]:folder);
                 var app=new Application();
                 var manager=new Manager(args.Length>0?args[0]:folder);
                 app.Run(manager.window);
@@ -190,7 +207,7 @@ partial class Manager {
             Trace.WriteLine(e);
             if(args.Length>0 && args[0]=="--proxy-check") {Console.Error.WriteLine(e);return 1;}
             if(test||probe) File.WriteAllText(test?"check.txt":"probe.txt",e.ToString());
-            else MessageBox.Show(e.Message,"自电台 · 加载失败",MessageBoxButton.OK,MessageBoxImage.Error);
+            else MessageBox.Show(e.Message,I18n.Text("自电台 · 加载失败"),MessageBoxButton.OK,MessageBoxImage.Error);
             return 1;
         }
     }

@@ -21,6 +21,7 @@ struct Cue {
     std::string text;
     SubtitleKind kind = SubtitleKind::Radio;
     std::string original{};
+    bool sourceOnly = false;
 };
 
 struct SubtitleTrack {
@@ -28,6 +29,7 @@ struct SubtitleTrack {
     std::string description;
     std::vector<Cue> cues;
     bool instrumental = false;
+    std::string program{}, episode{};
 };
 
 struct CueWindow {

@@ -101,7 +101,7 @@ partial class Manager {
         var order=visible.ToList();
         order.RemoveAt(start);
         order.Insert(end,row);
-        ApplyOrder(order,"已将「"+row.Caption+"」移至当前列表第 "+(end+1)+" 位");
+        ApplyOrder(order,I18n.Text("已将「")+row.Caption+I18n.Text("」移至当前列表第 ")+(end+1)+I18n.Text(" 位"));
         list.SelectedItem=row;
         ++revision;
         list.ScrollIntoView(row);

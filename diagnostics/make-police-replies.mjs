@@ -4,7 +4,7 @@ import { createReadStream, writeFileSync, renameSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const [reference, archive, output] = process.argv.slice(2);
-const HEADER = 'audio_id\tduration_ms\tzh_hans';
+const HEADER = 'audio_id\tduration_ms\tzh_hans\tsource_text';
 const CREDIT = '# LocalizationPlus community translators, selected and reindexed under CC BY-SA 4.0\n' +
     '# https://github.com/liusihang/GTAVI-LocalizationPlus-Translations\n' +
     '# https://creativecommons.org/licenses/by-sa/4.0/ (third-party rights excluded)\n';
@@ -41,7 +41,7 @@ async function matchWorksheet(clips) {
         const clip = clips.get(id);
         if (!clip) return;
         ++clip.count;
-        const [, text, , track, audio, timing, speaker] = line.split('\t');
+        const [original, text, , track, audio, timing, speaker] = line.split('\t');
         // 调度标注与警员事件名冲突时，不能把调度原文当作警员回复。
         if (speaker === 'Central/heli dispatch') {
             clip.conflict = true;
@@ -51,7 +51,10 @@ async function matchWorksheet(clips) {
         if (track !== id || audio !== id || !time || !text?.trim() || text.includes('\uFFFD')) return;
         const end = time[1] * 60000 + time[2] * 1000 + Number(time[3]);
         // 工作表和游戏采样数的毫秒取整方式略有差异。
-        if (Math.abs(end - clip.ms) <= 1) clip.text = text.trim();
+        if (Math.abs(end - clip.ms) <= 1) {
+            clip.text = text.trim();
+            clip.original = original.trim();
+        }
     });
     const [code] = await exited;
     if (code !== 0 || !sheets) throw Error('Cannot read police worksheet, tar exit ' + code);
@@ -66,7 +69,7 @@ for (const [id, clip] of clips) {
             clip.count > 1 ? 'ambiguous' : clip.conflict ? 'speaker conflict' : 'invalid text or timing');
         continue;
     }
-    rows.push([id, clip.ms, clip.text].join('\t'));
+    rows.push([id, clip.ms, clip.text, clip.original].join('\t'));
 }
 if (!rows.length) throw Error('No matching police replies');
 writeFileSync(output + '.tmp', CREDIT + HEADER + '\n' + rows.join('\n') + '\n');

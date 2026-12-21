@@ -1,4 +1,5 @@
 #include "police-subtitles.h"
+#include "language.h"
 #include "police-replies.h"
 #include "police-runtime.h"
 #include "dispatch-missing.h"
@@ -75,16 +76,17 @@ const char* policeCaptionFor(const char* name) {
     if (!name) {
         return nullptr;
     }
+    struct Summary { std::string_view prefix; const char* zh; const char* en; };
     std::string_view label(name);
     std::string air;
     if (const auto prefix = airPrefix(label); !prefix.empty()) {
         const auto report = label.substr(prefix.size());
         if (!report.starts_with("dispatch_")) {
-            static constexpr std::pair<std::string_view, const char*> observations[] = {
+            static constexpr Summary observations[] = {
 #include "../data/air-reports-zh-hans.inc"
             };
-            for (const auto& [key, caption] : observations) {
-                if (report.starts_with(key)) return caption;
+            for (const auto& [key, caption, english] : observations) {
+                if (report.starts_with(key)) return radio_ui::pick(caption,english);
             }
             return nullptr;
         }
@@ -93,20 +95,20 @@ const char* policeCaptionFor(const char* name) {
         label = air;
     }
     // 这些名称只验证了语音类别。方括号用于标明事件提示，避免把它当逐字译文。
-    static constexpr std::pair<std::string_view, const char*> captions[] = {
+    static constexpr Summary captions[] = {
 #include "../data/officer-captions-zh-hans.inc"
     };
-    for (const auto& [prefix, text] : captions) {
+    for (const auto& [prefix, text, english] : captions) {
         if (label.starts_with(prefix)) {
-            return text;
+            return radio_ui::pick(text,english);
         }
     }
     return nullptr;
 }
 
 DispatchText formatPoliceCaption(PoliceSpeaker speaker, DispatchText text) {
-    const std::string_view prefix = speaker == PoliceSpeaker::Air ? "空警 | " :
-        speaker == PoliceSpeaker::Officer ? "警员 | " : "调度 | ";
+    const std::string_view prefix = speaker == PoliceSpeaker::Air ? radio_ui::pick("空警 | ","Air | ") :
+        speaker == PoliceSpeaker::Officer ? radio_ui::pick("警员 | ","Officer | ") : radio_ui::pick("调度 | ","Dispatch | ");
     text.text.insert(0, prefix);
     for (auto& range : text.variables) {
         if (range.length) {
@@ -201,9 +203,9 @@ void PoliceSubtitles::poll(std::uintptr_t gameBase, ULONGLONG now, ULONGLONG res
             }
             const auto end = std::find(event.text.begin(), event.text.end(), '\0');
             const std::string_view text(event.text.data(), static_cast<std::size_t>(end - event.text.begin()));
-            auto localized = localizeDispatchText(text);
+            auto localized = radio_ui::english ? DispatchText{std::string(text),{}} : localizeDispatchText(text);
             // 只记录真实的播报事件，切入菜单时被丢弃的字幕也可用于后续补译。
-            if (police_runtime::diagnostics()) recordMissingDispatch(text, localized);
+            if (!radio_ui::english && police_runtime::diagnostics()) recordMissingDispatch(text, localized);
             if (reason) {
                 logCaptionEvent(speaker, event.sequence, event.startedAt, now, reason);
                 continue;

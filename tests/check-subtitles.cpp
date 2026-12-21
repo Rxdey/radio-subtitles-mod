@@ -39,6 +39,11 @@ int wmain(int argc, wchar_t** argv) {
                    "Expected the in-game Chinese podcast title and episode.");
         }
 
+        expect(episodeTrack.program=="Vice City True Stories" && episodeTrack.episode.starts_with("Episode #047") &&
+               podcastOpening->original.starts_with("They say Los Santos"), "Missing original podcast text.");
+        std::istringstream originalSample("0x12345678\t1000\t2000\tHola\t@raw\tHola\t@music\n");
+        const auto original=radio_subtitles::readSubtitleCatalog(originalSample).at(0x12345678).cues.front();
+        expect(original.sourceOnly && original.original=="Hola", "Original-only cue lost.");
         const auto podcastLine = radio_subtitles::cueWindowAt(episodeTrack, 1.0);
         expect(!podcastLine.previous && podcastLine.current == &episode47[0] && !podcastLine.next &&
                podcastLine.highlighted, "Podcasts should only show the active line.");

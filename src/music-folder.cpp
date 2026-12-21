@@ -1,4 +1,5 @@
 #include "settings-hud.h"
+#include "language.h"
 #include "hotkeys.h"
 
 #include <shobjidl.h>
@@ -11,7 +12,7 @@ void applySettings(const Settings& settings, bool fromFile) {
     if (!fromFile) saveMenuChanges(state.dir, currentSettings(), settings);
     const std::lock_guard lock(state.mutex);
     if (state.settings.folder != settings.folder) {
-        state.status = state.toast = L"音乐目录已更改，请手动扫描建立索引";
+        state.status = state.toast = radio_ui::pick(L"音乐目录已更改，请手动扫描建立索引", L"Folder changed. Scan to build the index.");
     }
     if (state.settings.nativeAudio != settings.nativeAudio || state.settings.online != settings.online ||
         state.settings.stationId != settings.stationId) {
@@ -20,6 +21,7 @@ void applySettings(const Settings& settings, bool fromFile) {
         state.playback = {};
     }
     state.settings = settings;
+    radio_ui::english=settings.english;
 }
 
 namespace {
@@ -30,7 +32,7 @@ fs::path browse() {
         FAILED(picker->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR))) {
         throw std::runtime_error("Unable to open folder picker");
     }
-    picker->SetTitle(L"选择自电台音乐目录");
+    picker->SetTitle(radio_ui::pick(L"选择自电台音乐目录", L"Select your music folder"));
     const auto hr = picker->Show(GetForegroundWindow());
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
     Microsoft::WRL::ComPtr<IShellItem> item;
@@ -56,7 +58,7 @@ DWORD WINAPI folderThread(void* module) {
     } catch (const std::exception& error) {
         logError(error.what());
         const std::lock_guard lock(state.mutex);
-        state.toast = L"音乐目录选择失败，请查看日志";
+        state.toast = radio_ui::pick(L"音乐目录选择失败，请查看日志", L"Folder selection failed. Check the log.");
     }
     if (SUCCEEDED(com)) CoUninitialize();
     state.panelRunning = false;

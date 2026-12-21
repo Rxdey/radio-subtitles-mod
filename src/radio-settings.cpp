@@ -53,6 +53,7 @@ std::vector<Field> fields(const Settings& v) {
     auto flag = [](bool value) { return value ? "true" : "false"; };
     constexpr std::array SUFFIXES{"keep", "known", "last"};
     return {
+        {"General.Language", v.english ? "en-US" : "zh-CN"},
         {"Radio.Enabled", flag(v.enabled)}, {"Radio.Name", utf8(v.name)},
         {"Radio.Logo", utf8(v.logo.native())}, {"Radio.UnlockThrillbilly", flag(v.unlockClub)},
         {"Radio.AudioMode", v.nativeAudio ? "native" : "independent"},
@@ -94,7 +95,10 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
         else throw std::runtime_error("Invalid switch: " + key);
         return;
     }
-    if (key == "broadcast.station") v.stationId = raw;
+    if (key == "general.language") {
+        if (value!="en-us" && value!="zh-cn") throw std::runtime_error("Invalid language");
+        v.english=value=="en-us";
+    } else if (key == "broadcast.station") v.stationId = raw;
     else if (key == "radio.name") {
         v.name = wide(raw);
         if (v.name.empty() || v.name.size() > 48) throw std::runtime_error("Invalid radio name");
