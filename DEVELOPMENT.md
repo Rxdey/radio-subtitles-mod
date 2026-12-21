@@ -4,7 +4,9 @@
 
 ## 主插件和字幕表
 
-需要 Windows、PowerShell 7、Visual Studio 2022 Build Tools 的 x64 C++ 工具链、Windows SDK 和 sqlite3.exe。首次构建会下载固定版本的 stb_vorbis 和 MinHook 并校验 SHA-256，依赖缓存放在 `build/deps/`。开发版和发行版的编译文件分别写入 `build/dev/` 和 `build/release/`。
+需要 Windows、PowerShell 7、Visual Studio 2022 Build Tools 的 x64 C++ 工具链、Windows SDK、CMake、.NET Framework 4.8 和 sqlite3.exe。首次构建会下载固定版本的 stb_vorbis、MinHook、libcurl 和 nlohmann/json 并校验 SHA-256，依赖缓存放在 `build/deps/`。开发版和发行版的编译文件分别写入 `build/dev/` 和 `build/release/`。
+
+构建在输出目录生成 `RadioManager/`。打包后程序位于 `mods/self-radio/RadioManager/`，配置读写位置为上一级 `self-radio/`。旧版启动器根目录下的工具仍会查找 `mods/self-radio/`，独立构建则回退到程序目录下的 `self-radio/`。桌面工具用系统自带的 .NET Framework C# 编译器和 WPF，试听 DLL 与插件共用请求、解码和音频输出代码。运行 `-Check` 可验证频道、手柄按下沿、桌面配置读写与 UI 渲染。另可在 `build/dev` 运行 `node ../../tests/network-proxy.mjs` 验证本机 HTTP 代理、发现页代理回退、重连、播放列表与 ICY 元数据。`RadioManager.exe --probe` 在当前工作目录下使用临时配置，联网搜索、收藏并静音播放真实频道。测试打包可通过 `-Release -PackageDir <绝对路径>` 指定独立输出位置。
 
 从 [LocalizationPlus 发布页](https://github.com/liusihang/Veyra-LocalizationPlus/releases/tag/localizationplus-db-2026.12.7) 下载并解压 Radio 和 Music 数据包。默认在项目目录的同级目录查找这两个文件。
 
