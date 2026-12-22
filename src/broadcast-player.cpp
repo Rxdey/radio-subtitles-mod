@@ -62,7 +62,11 @@ Playback BroadcastPlayer::tick(const std::shared_ptr<const net::Catalog>& catalo
             if (native_) changeBroadcastFeed(stream_.get(),pullBroadcast);
             else monitor_=std::make_unique<net::Monitor>();
         }
-        stream_->volume(options.volume);
+        // 使用实际选中的频道（包括已禁用频道的回退），不替换目录或重连直播。
+        {
+            const std::lock_guard lock(state.mutex);
+            stream_->volume(net::stationVolume(state.stationVolumes,channel->id,options.volume));
+        }
         if (monitor_) monitor_->pump(*stream_);
         const auto info=stream_->info();
         const auto line=info.live ? (options.streamInfo ? info.title : "") : streamLabel(info.status);

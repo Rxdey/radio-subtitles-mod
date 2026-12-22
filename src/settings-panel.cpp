@@ -29,7 +29,11 @@ struct Menu {
     std::size_t selected = 0;
     std::size_t parent = 0;
     WORD input = 0;
-    MenuBack back;
+    MenuButton back, resetVolume;
+    bool volumeSelected = false;
+    bool waitForRelease = false;
+    int repeatDirection = 0;
+    ULONGLONG repeatAt = 0;
     bool naming = false;
     std::wstring name;
     std::wstring info;
@@ -56,6 +60,53 @@ Snapshot snapshot() {
 void message(std::wstring text) {
     menu.info = std::move(text);
     menu.expires = GetTickCount64() + 3400;
+}
+
+void publishLevels(net::StationVolumes levels) {
+    const std::lock_guard lock(state.mutex);
+    state.stationVolumes=std::move(levels);
+}
+
+// 文件变化只更新增益表，读取失败时保留上次有效值。
+void pollStationVolumes(ULONGLONG now) {
+    static ULONGLONG next{};
+    static fs::file_time_type last{};
+    if (now<next) return;
+    next=now+350;
+    const auto folder=state.dir/"self-radio";
+    const auto path=folder/"station-volumes.json";
+    try {
+        const auto stamp=fs::exists(path) ? fs::last_write_time(path) : fs::file_time_type{};
+        if (stamp==last) return;
+        publishLevels(net::readVolumes(folder));
+        last=stamp;
+    } catch (const std::exception& ex) {
+        logError(ex.what(),path);
+        next=now+5000;
+    }
+}
+
+void changeStationVolume(const net::Station& station,int global,StationCommand command) {
+    const auto level=net::stationVolume(state.stationVolumes,station.id,global);
+    const int next=command==StationCommand::Reset ? net::FOLLOW_GLOBAL :
+        std::clamp(level+(command==StationCommand::Lower ? -5 : 5),0,MAX_RADIO_VOLUME);
+    if (next!=net::stationVolume(state.stationVolumes,station.id,net::FOLLOW_GLOBAL))
+        publishLevels(net::saveVolume(state.dir/"self-radio",station.id,next));
+}
+
+std::wstring stationNameLabel(const net::Station& station,bool current) {
+    auto name=wide(station.name);
+    // 为右侧的全局值和调节箭头留出空间，兼顾中英文名称。
+    int budget=current ? 26 : 29;
+    for (std::size_t i=0;i<name.size();++i) {
+        budget-=name[i]<128 ? 1 : 2;
+        if (budget>=0) continue;
+        if (i && IS_HIGH_SURROGATE(name[i-1])) --i;
+        name.resize(i);
+        name+=L"…";
+        break;
+    }
+    return current ? L"● "+name : name;
 }
 
 std::vector<Entry> entries(const Snapshot& s) {
@@ -120,14 +171,25 @@ std::vector<Entry> entries(const Snapshot& s) {
         const auto& catalog=*state.catalog;
         const auto* active=catalog.select(v.stationId);
         add(radio_ui::pick(L"当前频道", L"Current station"),Action::Channel,radio_ui::pick(L"左右切换频道并进入网络广播。", L"Use left or right to tune in."),active ? wide(active->name) : radio_ui::pick(L"无可用频道", L"None enabled"),!active);
+        const auto& levels=state.stationVolumes;
         flag(radio_ui::pick(L"显示歌曲信息", L"Show song info"),&Settings::streamInfo,radio_ui::pick(L"有 ICY 信息时显示曲名和歌手。", L"Show the track and artist when available."));
         flag(radio_ui::pick(L"自动重连", L"Auto reconnect"),&Settings::reconnect,radio_ui::pick(L"播放中断后逐步延长重试间隔。", L"Retry dropped streams at increasing intervals."));
         add(radio_ui::pick(L"重新载入频道配置", L"Reload stations"),Action::ReloadStations,radio_ui::pick(L"读取外部工具修改的频道、排序和代理。", L"Read stations, order and proxy settings again."));
         for (const auto& channel : catalog.stations) {
-            add(wide(channel.name).substr(0,20),Action::TuneStation,
-                radio_ui::pick(L"按确认收听此频道。请在 RadioManager 中编辑收藏和启用状态。", L"Confirm to tune in. Manage stations in RadioManager."),
-                v.online && active==&channel ? radio_ui::pick(L"当前", L"Live") : L"›");
+            const bool current=v.online && active==&channel;
+            const bool focus=menu.selected==list.size();
+            const bool custom=levels.contains(channel.id);
+            std::wstring value=custom ? L"" : radio_ui::pick(L"全局",L"Global");
+            if (custom || focus) {
+                if (!custom) value+=L" ";
+                value+=std::to_wstring(net::stationVolume(levels,channel.id,v.volume))+L"%";
+            }
+            if (focus) value=L"‹"+value+L"›";
+            add(stationNameLabel(channel,current),Action::TuneStation,
+                radio_ui::pick(L"左右调节此台音量，R / X 恢复跟随全局。",L"Left/right: volume. R / X: use global volume."),value);
             list.back().station=&channel;
+            list.back().row.currentStation=current;
+            list.back().row.customVolume=custom;
         }
         break;
     }
@@ -272,7 +334,13 @@ void navigate(WORD combo, const Snapshot& s) {
         return;
     }
     const auto& item = list[menu.selected];
-    if (key == VK_RETURN || key == VK_GAMEPAD_A) { activate(item, s, 1); return; }
+    if (item.action==Action::TuneStation) {
+        const auto command=stationCommand(combo);
+        if (command==StationCommand::Tune) activate(item,s,1);
+        else if (command!=StationCommand::None) changeStationVolume(*item.station,s.options.volume,command);
+        return;
+    }
+    if (key == VK_RETURN || key == VK_GAMEPAD_A) { activate(item,s,1); return; }
     const bool left = key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT;
     if (!left && key != VK_RIGHT && key != VK_GAMEPAD_DPAD_RIGHT) return;
     if (item.action == Action::Language || item.action == Action::Channel || item.action == Action::Source || item.action == Action::Toggle || item.action == Action::Volume ||
@@ -293,11 +361,37 @@ bool menuKeyPressed(WORD combo) {
     return flags == (combo & 0x700);
 }
 
+WORD volumeKey(WORD input,const XINPUT_STATE& pad,ULONGLONG now) {
+    // 同一按键只处理一次。切换光标后必须松开左右键，避免误调相邻电台。
+    const bool fromPad=LOBYTE(input)==VK_GAMEPAD_X;
+    const bool reset=menu.resetVolume.poll((pad.Gamepad.wButtons&XINPUT_GAMEPAD_X)!=0,fromPad,now);
+    if (menu.volumeSelected && fromPad && !reset) input=0;
+    if (menu.volumeSelected && reset && (!input || fromPad)) input=VK_GAMEPAD_X;
+    if (menu.volumeSelected) {
+        const bool left=(GetAsyncKeyState(VK_LEFT)&0x8000) || (pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT);
+        const bool right=(GetAsyncKeyState(VK_RIGHT)&0x8000) || (pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT);
+        const int direction=static_cast<int>(right)-static_cast<int>(left);
+        const auto key=LOBYTE(input);
+        const bool arrow=key==VK_LEFT || key==VK_RIGHT || key==VK_GAMEPAD_DPAD_LEFT || key==VK_GAMEPAD_DPAD_RIGHT;
+        if (!direction) menu.waitForRelease=false;
+        else if (input && !arrow) menu.waitForRelease=true;
+        if (menu.waitForRelease && arrow) input=0;
+        if (!direction || menu.waitForRelease) menu.repeatDirection=0;
+        else if (menu.repeatDirection!=direction || now>=menu.repeatAt) {
+            menu.repeatAt=now+(menu.repeatDirection==direction ? 95 : 400);
+            menu.repeatDirection=direction;
+            input=direction>0 ? VK_RIGHT : VK_LEFT;
+        } else input=0;
+    } else menu.repeatDirection=0;
+    return input;
+}
+
 void render(HWND game, ULONGLONG now, const Snapshot& s) {
     std::vector<MenuRow> rows;
     const auto list = entries(s);
     menu.selected=std::min(menu.selected,list.size()-1);
     const auto action = list.at(menu.selected).action;
+    menu.volumeSelected = action==Action::TuneStation;
     for (const auto& entry : list) rows.push_back(entry.row);
     std::wstring status = std::to_wstring(s.library->songs.size()) + radio_ui::pick(L" 首歌曲   ·   ", L" songs · ") +
         std::to_wstring(s.library->withLyrics) + radio_ui::pick(L" 首有歌词   ·   设置自动保存", L" with lyrics · Auto-save");
@@ -316,6 +410,7 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
     if (menu.naming) status = radio_ui::pick(L"输入名称或 Ctrl+V 粘贴中文，回车保存", L"Type or paste with Ctrl+V. Enter to save.");
     if (now < menu.expires) status = menu.info;
     drawSettings(game, titles()[static_cast<int>(menu.page)], rows, menu.selected, status,
+        menu.volumeSelected ? radio_ui::pick(L"←→ 音量   Enter / A 收听   R / X 重置   Esc / B 返回",L"←→ Vol   Enter / A Tune   R / X Reset   Esc / B Back") :
         menu.page==Page::Main ? radio_ui::pick(L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 关闭", L"↑↓ Move    ←→ Adjust    Enter / A Select    Esc / B Close") :
             radio_ui::pick(L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 返回", L"↑↓ Move    ←→ Adjust    Enter / A Select    Esc / B Back"), progress);
 }
@@ -335,6 +430,7 @@ bool captureSettingsKey(DWORD key, WORD modifiers) {
 }
 
 void updateSettings(HWND game, ULONGLONG now) {
+    pollStationVolumes(now);
     static ULONGLONG blockUntil = 0;
     {
         const std::lock_guard lock(state.mutex);
@@ -355,10 +451,10 @@ void updateSettings(HWND game, ULONGLONG now) {
     }
     if (game && (menu.active || now < blockUntil)) blockGameInput(3);
     if (!menu.active || state.panelRunning) return;
-    if (!game) { menu.input = 0; return; }
+    if (!game) { menu.input = 0; menu.repeatDirection=0; return; }
     blockUntil = now + 150;
     auto input = menu.input;
-    // 只在面板内补读 B，避免占用游戏的手柄快捷键。
+    // 仅在设置面板内补读手柄按键。
     XINPUT_STATE pad{};
     bool down=false;
     for (DWORD i=0;i<XUSER_MAX_COUNT;++i) {
@@ -371,6 +467,7 @@ void updateSettings(HWND game, ULONGLONG now) {
     if (menu.back.poll(down,forwarded,now)) input=VK_GAMEPAD_B;
     else if (forwarded) input=0;
     menu.input = 0;
+    input=volumeKey(input,pad,now);
     try {
         if (input) navigate(input, snapshot());
         if (menu.active && !state.panelRunning) render(game, now, snapshot());

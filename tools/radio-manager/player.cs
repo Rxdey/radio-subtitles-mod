@@ -51,8 +51,7 @@ partial class Manager {
         Btn("Play").Content=I18n.Text("■   停止");
         string name=current.Caption;
         Status(I18n.Text("正在连接…"));
-        var slider=Find<Slider>("Volume");
-        volume=(int)slider.Value;
+        UpdatePreviewVolume();
         Task.Run(()=>{
             try {
                 string last=null;

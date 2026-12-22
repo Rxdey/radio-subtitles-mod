@@ -106,6 +106,7 @@ partial class Manager {
         app.Panel("Home");
         CheckInteractions(app,dir);
         CheckLanguage();
+        CheckVolumes();
         app.Edit(app.catalog.Rows[0]);
         app.Field("NameField").Text="新频道";
         app.SaveEdit();
@@ -125,6 +126,7 @@ partial class Manager {
         Require(en.window.Title=="Self Radio · Radio Manager" && en.Label("Heading").Text=="Favorites","English UI");
         Require(I18n.Audio("播放中")=="Playing" && en.Filter("Language","language")=="","English discovery defaults");
         en.Edit(null);
+        Screenshot((FrameworkElement)en.window.Content,"station-en.png");
         Require((string)en.Box("Group").SelectedItem=="Default group","Group display");
         en.Panel("Home");
         Screenshot((FrameworkElement)en.window.Content,"english.png");

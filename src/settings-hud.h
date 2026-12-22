@@ -10,6 +10,8 @@ struct MenuRow {
     std::wstring value;
     bool disabled = false;
     const wchar_t* description;
+    bool currentStation = false;
+    bool customVolume = false;
 };
 
 void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRow>& rows,

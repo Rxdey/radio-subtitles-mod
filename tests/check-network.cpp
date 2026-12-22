@@ -1,4 +1,5 @@
 #include "network-radio.h"
+#include "station-volumes.h"
 #include "radio-controls.h"
 #include <fstream>
 #include <iostream>
@@ -24,7 +25,12 @@ void checkTitles() {
 
 void checkList() {
     checkTitles();
-    MenuBack back;
+    MenuButton back;
+    verify(stationCommand(VK_RETURN)==StationCommand::Tune && stationCommand(VK_GAMEPAD_A)==StationCommand::Tune,"A/Enter must tune");
+    verify(stationCommand('R')==StationCommand::Reset && stationCommand(VK_GAMEPAD_X)==StationCommand::Reset,"R/X restore");
+    verify(stationCommand(VK_LEFT)==StationCommand::Lower && stationCommand(VK_GAMEPAD_DPAD_LEFT)==StationCommand::Lower &&
+        stationCommand(VK_RIGHT)==StationCommand::Raise && stationCommand(VK_GAMEPAD_DPAD_RIGHT)==StationCommand::Raise,"Channel volume arrows");
+    verify(stationCommand(VK_DOWN)==StationCommand::None && stationCommand('R'|0x200)==StationCommand::None,"Ignore navigation and modified R");
     verify(back.poll(true,false,100) && !back.poll(true,true,120) && !back.poll(false,true,150),"Duplicate B navigation");
     verify(back.poll(true,true,210) && !back.poll(true,false,380) && !back.poll(false,false,400),"Held B");
     verify(back.poll(false,true,600) && !back.poll(true,false,615),"ViceHook B fallback");
@@ -37,6 +43,31 @@ void checkList() {
     verify(keys.poll(true,200,0,false)==RadioKeys::Previous && keys.poll(true,0,0,true)==RadioKeys::Switch,"Source controls");
     const fs::path dir="network-fixture";
     fs::create_directories(dir);
+    const auto file=dir/"station-volumes.json";
+    fs::remove(file);
+    verify(net::stationVolume(net::readVolumes(dir),"a",80)==80,"Default volume");
+    net::saveVolume(dir,"a",0);
+    net::saveVolume(dir,"c",200);
+    const auto levels=net::readVolumes(dir);
+    verify(net::stationVolume(levels,"a",80)==0 && net::stationVolume(levels,"c",30)==200,"Absolute station volume");
+    // 同一输入电平依次切换静音、放大和跟随，验证真实混音块。
+    for (const auto& [id,expected]:std::array{std::pair{"a",0.f},std::pair{"c",.4f},std::pair{"other",.16f}}) {
+        MixerBlock block{};
+        block.valid=1;
+        block.left[0]=.2f;
+        block.right[0]=-.2f;
+        block.applyVolume(net::stationVolume(levels,id,80));
+        verify(std::abs(block.left[0]-expected)<.00001f && std::abs(block.right[0]+expected)<.00001f,
+            "Stereo station volume");
+    }
+    net::saveVolume(dir,"a",net::FOLLOW_GLOBAL);
+    verify(net::stationVolume(net::readVolumes(dir),"a",105)==105 && net::readVolumes(dir).at("c")==200,"Reset only one station");
+    std::ofstream(file)<<R"({"a":201})";
+    bool rejected=false;
+    try { net::saveVolume(dir,"c",90); }
+    catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; rejected=true; }
+    verify(rejected,"Do not overwrite invalid volume files");
+    fs::remove(file);
     std::ofstream(dir/"network.json")<<R"({"proxy":{"enabled":false,"mode":"http","host":"127.0.0.1","port":8118}})";
     std::ofstream(dir/"stations.json")<<R"({"groupProxies":{"Jazz":{"mode":"socks5","host":"127.0.0.2","port":1088}},"stations":[
         {"id":"bad","name":"Bad","url":"file:///x"},

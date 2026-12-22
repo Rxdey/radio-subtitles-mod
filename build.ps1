@@ -302,7 +302,7 @@ Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/mi
 $hookDir = Join-Path $buildDir 'minhook-1.3.4'
 Expand-Archive -LiteralPath (Join-Path $depsDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
 Copy-Item -LiteralPath "$hookDir/LICENSE.txt" -Destination "$buildDir/radio-subtitles-licenses.txt" -Force
-$localSources = @('network-catalog','network-decoder','network-http','network-title','network-hls','network-stream','broadcast-player','radio-controls','self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
+$localSources = @('station-volumes','network-catalog','network-decoder','network-http','network-title','network-hls','network-stream','broadcast-player','radio-controls','self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
     ForEach-Object { Join-Path $sourceDir "$_.cpp" }
 $localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib','propsys.lib','uuid.lib',
     'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','mf.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
@@ -330,7 +330,7 @@ try {
     & cl.exe @common /LD "/I$sourceDir" "/I$refDir" @policeSources @localSources stb_vorbis.obj buffer.obj hook.obj trampoline.obj hde64.obj @localLibs "$sourceDir\plugin.cpp" "$sourceDir\subtitle-overlay.cpp" "$sourceDir\subtitle-window.cpp" "$sourceDir\radio-state.cpp" "$sourceDir\subtitle-track.cpp" "$sourceDir\police-subtitles.cpp" "$sourceDir\police-replies.cpp" "$sourceDir\dispatch-grammar.cpp" "$sourceDir\dispatch-localization.cpp" "$sourceDir\dispatch-missing.cpp" ViceHook.lib /link /out:radio-subtitles.asi /incremental:no
     if ($LASTEXITCODE -ne 0) { throw 'Mod build failed.' }
 
-    $streamObjects = @('network-catalog.obj','network-stream.obj','network-http.obj','network-title.obj','network-hls.obj','network-decoder.obj','local-audio.obj','standalone-radio.obj','stb_vorbis.obj')
+    $streamObjects = @('station-volumes.obj','network-catalog.obj','network-stream.obj','network-http.obj','network-title.obj','network-hls.obj','network-decoder.obj','local-audio.obj','standalone-radio.obj','stb_vorbis.obj')
     & cl.exe @common /DRADIO_STANDALONE /c "$sourceDir/self-radio.cpp" /Fostandalone-radio.obj
     if ($LASTEXITCODE) { throw 'Standalone radio compilation failed' }
     $manager = Join-Path $buildDir 'RadioManager'

@@ -2,6 +2,7 @@
 
 #include "self-radio.h"
 #include "network-radio.h"
+#include "station-volumes.h"
 #include <mutex>
 
 namespace radio_subtitles::local {
@@ -19,6 +20,7 @@ struct Runtime {
     std::mutex mutex;
     Settings settings;
     std::shared_ptr<const net::Catalog> catalog = std::make_shared<net::Catalog>();
+    net::StationVolumes stationVolumes;
     std::wstring streamStatus;
     std::shared_ptr<const Library> library = std::make_shared<Library>();
     Progress progress;

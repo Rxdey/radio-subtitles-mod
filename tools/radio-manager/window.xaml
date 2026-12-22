@@ -205,7 +205,10 @@
           </Grid>
          </Border>
          <StackPanel VerticalAlignment="Center">
-          <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold" ToolTip="{Binding Caption}"/>
+          <DockPanel>
+           <TextBlock DockPanel.Dock="Left" Text="{Binding LevelLabel}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="#6751CC"/>
+           <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold" ToolTip="{Binding Caption}"/>
+          </DockPanel>
           <TextBlock Text="{Binding Summary}" TextTrimming="CharacterEllipsis" FontSize="11" Foreground="#878BA2" Margin="0,2,0,0"/>
          </StackPanel>
         </DockPanel>
@@ -225,8 +228,24 @@
     </Border>
    </DockPanel><DockPanel x:Name="Editor" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="电台详情" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-<Button Content="取消" x:Name="EditorCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="EditorSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
-<Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道名称"/><TextBox x:Name="NameField"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="所属分组"/><ComboBox x:Name="Group"/></StackPanel></Grid></Grid><StackPanel><TextBlock Style="{StaticResource Label}" Text="描述（可选）"/><TextBox x:Name="Description"/></StackPanel><StackPanel><TextBlock Style="{StaticResource Label}" Text="音频地址   ·   MP3 / AAC / HLS"/><TextBox x:Name="Url"/></StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道代理"/><ComboBox x:Name="Override"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="游戏内显示"/><CheckBox x:Name="Enabled" Margin="0,9" Content="加入游戏切台列表"/></StackPanel></Grid></Grid><StackPanel><TextBlock Style="{StaticResource Label}" Text="请求头（可选）   ·   每行一项，不支持登录凭据"/><TextBox x:Name="Headers" Height="62" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/></StackPanel><StackPanel Orientation="Horizontal" Margin="0,18,0,0"><Button x:Name="Test" Content="▶  试听" Background="#DAF3E9" Foreground="#076656"/><Button x:Name="Remove" Margin="12,0,0,0" Foreground="#AD3D32" Background="#FFF1EE" Content="移出收藏"/></StackPanel></StackPanel></ScrollViewer></Border></DockPanel><DockPanel x:Name="Options" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="全局设置" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
+<Button x:Name="Test" Content="▶  试听" Background="#DAF3E9" Foreground="#076656" Margin="0,0,10,0"/><Button Content="取消" x:Name="EditorCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="EditorSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
+<Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道名称"/><TextBox x:Name="NameField"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="所属分组"/><ComboBox x:Name="Group"/></StackPanel></Grid></Grid><StackPanel><TextBlock Style="{StaticResource Label}" Text="描述（可选）"/><TextBox x:Name="Description"/></StackPanel><StackPanel><TextBlock Style="{StaticResource Label}" Text="音频地址   ·   MP3 / AAC / HLS"/><TextBox x:Name="Url"/></StackPanel><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions><StackPanel><TextBlock Style="{StaticResource Label}" Text="频道代理"/><ComboBox x:Name="Override"/></StackPanel><Grid Grid.Column="2"><StackPanel><TextBlock Style="{StaticResource Label}" Text="游戏内显示"/><CheckBox x:Name="Enabled" Margin="0,9" Content="加入游戏切台列表"/></StackPanel></Grid></Grid><StackPanel>
+<Border Background="#F5F6FC" CornerRadius="8" Padding="14,9" Margin="0,13,0,0">
+ <StackPanel>
+  <DockPanel>
+   <CheckBox DockPanel.Dock="Right" x:Name="FollowGlobal" Content="跟随全局音量" VerticalAlignment="Center"/>
+   <TextBlock Text="频道音量" FontWeight="SemiBold"/>
+  </DockPanel>
+  <DockPanel Margin="0,6,0,3">
+   <TextBlock DockPanel.Dock="Right" Width="60" TextAlignment="Right" Foreground="#5844BC" FontSize="15" FontWeight="Bold" Text="{Binding Value,ElementName=StationGain,StringFormat={}{0:0}%}"/>
+   <TextBlock DockPanel.Dock="Left" Text="0%" Foreground="#757A93" VerticalAlignment="Center" Margin="0,0,6,0"/>
+   <TextBlock DockPanel.Dock="Right" Text="200%" Foreground="#757A93" VerticalAlignment="Center" Margin="6,0,0,0"/>
+   <Slider x:Name="StationGain" Minimum="0" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True" SmallChange="5" LargeChange="10" IsMoveToPointEnabled="True" VerticalAlignment="Center"/>
+  </DockPanel>
+  <TextBlock Style="{StaticResource Hint}" Text="拖动时试听生效，保存后同步至游戏。"/>
+ </StackPanel>
+</Border>
+<TextBlock Style="{StaticResource Label}" Text="请求头（可选）   ·   每行一项，不支持登录凭据"/><TextBox x:Name="Headers" Height="62" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"/></StackPanel><StackPanel Orientation="Horizontal" Margin="0,18,0,0"><Button x:Name="Remove" Margin="12,0,0,0" Foreground="#AD3D32" Background="#FFF1EE" Content="移出收藏"/></StackPanel></StackPanel></ScrollViewer></Border></DockPanel><DockPanel x:Name="Options" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="全局设置" FontSize="25" FontWeight="Bold" Margin="0,0,0,18"/>
 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
 <Button Content="取消" x:Name="OptionsCancel" Margin="0,0,10,0"/><Button Content="保存" x:Name="OptionsSave" Style="{StaticResource Accent}" Padding="25,9"/></StackPanel>
 <Border Background="White" CornerRadius="12" Padding="24,8,20,16"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0"><TextBlock FontSize="17" FontWeight="SemiBold" Text="网络代理" Margin="0,13,0,16"/>

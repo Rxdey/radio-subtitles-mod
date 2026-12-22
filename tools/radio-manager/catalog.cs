@@ -24,6 +24,7 @@ class Station {
     [ScriptIgnore] public bool Moving {get;set;}
     [ScriptIgnore] public bool Picked {get;set;}
     [ScriptIgnore] public string GroupLabel { get {return I18n.Group(group)+"  ▾";} }
+    [ScriptIgnore] public string LevelLabel {get;set;}
     [ScriptIgnore] public string Hint {get;set;}
     [ScriptIgnore] public bool Local {get;set;}
     [ScriptIgnore] public string Heart { get; set; }

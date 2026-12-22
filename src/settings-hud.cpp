@@ -69,9 +69,9 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
         const bool focus = i == selected;
         c.rect(y, ROW, focus ? ACCENT : 0x101A27EB);
         const unsigned color = focus ? INK : item.disabled ? 0x788394FF : WHITE;
-        c.text(item.title, y + .0075f, 1, color);
+        c.text(item.title, y + .0075f, 1, !focus && item.currentStation ? ACCENT : color);
         const bool ascii = std::all_of(item.value.begin(), item.value.end(), [](wchar_t ch) { return ch < 128; });
-        c.text(clip(item.value, ascii ? 21 : 14), y + .009f, .89f, focus || item.disabled ? color : MUTED, true);
+        c.text(clip(item.value, ascii ? 21 : 14), y + .009f, .89f, focus || item.disabled ? color : item.customVolume ? WHITE : MUTED, true);
     }
     c.rect(y, .104f, 0x091520F5);
     if (progress >= 0) c.rect(y, .003f, ACCENT, std::clamp(progress, 0.f, 1.f));

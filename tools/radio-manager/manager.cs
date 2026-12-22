@@ -81,7 +81,7 @@ partial class Manager {
         On("Play",Toggle);
         On("Prev",()=>Step(-1));
         On("Next",()=>Step(1));
-        Find<Slider>("Volume").ValueChanged+=(s,e)=>volume=(int)e.NewValue;
+        InitVolumes(isolated);
         window.Closing+=(s,e)=>{CancelSearch();Stop();};
         Box("Mode").SelectionChanged+=(s,e)=>Find<Grid>("ProxyEndpoint").IsEnabled=Box("Mode").SelectedIndex>0;
         SetupOrder();
@@ -120,6 +120,9 @@ partial class Manager {
         playing=null;
         history.Clear();
         catalog=data;
+        levels.Clear();
+        globalVolume=80;
+        RefreshVolumes(true);
         Label("Folder").ToolTip=Label("Folder").Text=data.Folder;
         Idle();
         Navigate("Library",null);
@@ -130,6 +133,11 @@ partial class Manager {
         button.FontWeight=selected?FontWeights.SemiBold:FontWeights.Normal;
     }
     void Panel(string panel) {
+        if(panel!="Editor" && levelEditing) {
+            levelEditing=false;
+            levelDirty=false;
+            UpdatePreviewVolume();
+        }
         Btn("SwitchLanguage").IsEnabled=panel=="Home";
         if(panel!="Home") EndMove(true);
         foreach(var key in new[]{"Home","Options","Editor","GroupPanel"}) Show(key,key==panel);
@@ -193,6 +201,7 @@ partial class Manager {
         UpdateSort();
         bool local=view=="Library";
         foreach(var s in rows) {
+            SetBadge(s);
             s.Signal=SignalFor(s);
             s.Local=local;
             s.Moving=moving && local;

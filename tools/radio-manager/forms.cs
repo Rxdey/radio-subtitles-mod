@@ -79,6 +79,10 @@ partial class Manager {
     void Edit(Station row) {
         editing=row;
         var s=row??new Station{id="user-"+Guid.NewGuid().ToString("N"),group=group??Catalog.DEFAULT};
+        editorId=s.id;
+        levelEditing=true;
+        levelDirty=false;
+        LoadEditorLevel();
         Field("NameField").Text=s.name;
         Field("Description").Text=s.description;
         Field("Url").Text=s.url;
@@ -94,7 +98,7 @@ partial class Manager {
         Field("NameField").Focus();
     }
     Station ReadEdit() {
-        var row=editing==null?new Station{id="user-"+Guid.NewGuid().ToString("N")}:editing.Clone();
+        var row=editing==null?new Station{id=editorId}:editing.Clone();
         row.name=Field("NameField").Text.Trim();
         row.description=Field("Description").Text.Trim();
         row.group=catalog.Groups[Box("Group").SelectedIndex];
@@ -111,10 +115,16 @@ partial class Manager {
     void SaveEdit() {
         var row=ReadEdit();
         if(catalog.Rows.Any(x=>x!=editing && x.url==row.url)) throw new InvalidDataException(I18n.Text("此地址已经收藏"));
-        Change(()=>{
-            if(editing==null) catalog.Rows.Add(row);
-            else catalog.Rows[catalog.Rows.IndexOf(editing)]=row;
-        });
+        // 只调音量时不写回频道及代理文件，也不影响游戏正在使用的目录。
+        var serializer=new System.Web.Script.Serialization.JavaScriptSerializer();
+        if(editing==null || serializer.Serialize(editing)!=serializer.Serialize(row)) {
+            Change(()=>{
+                if(editing==null) catalog.Rows.Add(row);
+                else catalog.Rows[catalog.Rows.IndexOf(editing)]=row;
+            });
+            editing=row;
+        }
+        SaveLevel();
         Panel("Home");
     }
     void Remove() {

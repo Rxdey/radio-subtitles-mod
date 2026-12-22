@@ -1,8 +1,22 @@
 #include "network-hls.h"
 #include "local-audio.h"
+#include "station-volumes.h"
 using namespace radio_subtitles::local;
 
 extern "C" void logLine(const char* line) { OutputDebugStringA(line); }
+extern "C" __declspec(dllexport) int SaveStationVolume(const wchar_t* folder,const wchar_t* id,
+    int value,wchar_t* error) noexcept {
+    try {
+        net::saveVolume(folder,utf8(id),value);
+        return 0;
+    } catch(const std::exception& ex) {
+        logLine(ex.what());
+        if (!MultiByteToWideChar(CP_UTF8,0,ex.what(),-1,error,1024))
+            wcscpy_s(error,1024,L"Cannot save station volume");
+        return 1;
+    }
+}
+
 using Cancel=int (*)();
 struct DirectorySink final : net::Sink {
     Cancel stop{};
