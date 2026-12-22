@@ -22,6 +22,14 @@ Each page contains up to 30 results. The directory provides no total page count.
 
 The manager caches up to 64 pages for 30 minutes. **Refresh** clears the discovery cache and reloads the current page. **Reset** clears filters and returns to page one. Recently played covers the current session.
 
+## Station volume
+
+Stations follow the global volume by default. An override replaces that value. For example, a station set to 125% plays at 125% even when the global setting is 80%. The range is 0–200%. Zero mutes the station while leaving it connected. Local music still uses the global level.
+
+- Highlight any station in **Internet radio**. The dot marks the current station. Press or hold left/right on the keyboard or D-pad for 5% steps without changing stations. R / X restores the global volume. Enter / A tunes in. Rows marked **Global** show the inherited percentage when highlighted.
+- In RadioManager, edit a favorite, uncheck **Use global volume**, then click **Preview** and drag the slider. Save to sync with the game, or cancel to discard changes. The bottom-right preview control only affects desktop playback.
+- Volume changes sync without reloading stations or reconnecting. Overrides appear as percentages and persist across renames and group moves. Back up `station-volumes.json` alongside the other configuration files.
+
 ## Groups and order
 
 Saving adds the station to the default group and enables it. Checkboxes control availability in game. Enable all, disable all or invert the current list. Use **Select** to move or delete multiple favorites. Check the selection count before confirming, as hidden selections can be included. Deleting a group moves its stations to the default group.

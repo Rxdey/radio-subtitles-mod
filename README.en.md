@@ -80,6 +80,7 @@ Any filename works. The mod reads audio tags by default, falling back to the fil
 
 - Shuffle is on by default. Ordered playback follows file paths. **Keep time while away** advances the playlist while tuned away. Disable it to resume where you left off. Pauses and loading freeze the clock. Losing focus alone does not.
 - Volume ranges from 0% to 200%. Above 100% the mod boosts local and live audio with peak limiting.
+- Highlight any station in **Internet radio** and use left/right to adjust its volume in 5% steps without switching stations. Press R / X to restore the global volume or Enter / A to tune in. RadioManager also lets you preview and save per-station levels. Volume changes sync without reconnecting.
 - New installations use native mixing and the game radio volume. If the vehicle keeps playing after you exit, lyrics disappear but playback continues. To enable native mixing, tune away from Self Radio and VCRR, choose **More settings → Audio output → Native (restart)** and **restart the game fully**.
 - Set **More settings → Station name** and press Enter. For an icon, place a square PNG at `mods/self-radio/logo.png` and restart. Use 256 or 512 pixels, up to 4096. Keep `default-logo.png` as a fallback.
 
