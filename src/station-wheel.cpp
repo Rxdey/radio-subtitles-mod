@@ -480,4 +480,29 @@ WheelResult syncWheel(std::uintptr_t manager, bool enabled, NativeTarget* route)
     return WheelResult::Available;
 }
 
+bool nativeSelfStation(NativeTarget& out) {
+    const auto manager = nativeStation.manager;
+    if (!manager) return false;
+    const auto total = read<unsigned>(manager + TOTAL);
+    if (!total || total > MAX_STATIONS) return false;
+    const auto ours = reinterpret_cast<std::uintptr_t>(nativeStation.data.data());
+    bool present = false;
+    for (unsigned i = 0; i < total; ++i) {
+        std::uintptr_t item{};
+        if (!readBytes(manager + LIST + i * sizeof(item), &item, sizeof(item))) return false;
+        if (item == ours) {
+            present = true;
+            break;
+        }
+    }
+    if (!present) return false;
+    const auto asset = read<std::uintptr_t>(ours + RESOURCE);
+    const auto sound = read<WORD>(ours + 8);
+    if (!asset || asset != reinterpret_cast<std::uintptr_t>(nativeStation.asset.data()) ||
+        sound == 0xffff || sound > 0xcc) return false;
+    out = {manager, ours, asset, sound, UINT32_MAX, false};
+    out.unattended = true;
+    return true;
+}
+
 }

@@ -175,7 +175,7 @@ void runSubtitles() {
     logLine("[RadioSubtitles] Ctrl+Shift+F2 previews subtitles.");
 
     const auto gameBase = reinterpret_cast<std::uintptr_t>(getGameBase());
-    auto drawPreview=[](HWND gameWindow,bool showPolice,ULONGLONG now) {
+    auto drawPreview=[](HWND gameWindow,bool showPolice,ULONGLONG now,float radioScale,float policeScale) {
         const auto preview = [] {
             radio_subtitles::SubtitlePanel result;
             result.headings = {radio_subtitles::layoutText(radio_ui::pick("音乐", "Music")), radio_subtitles::layoutText(radio_ui::pick("字幕预览", "Subtitle preview")),
@@ -199,7 +199,8 @@ void runSubtitles() {
             {dispatchPreview.text.c_str(), 1.0f, dispatchPreview.variables, PoliceSpeaker::Dispatch},
             {airPreview.text.c_str(), 1.0f, airPreview.variables, PoliceSpeaker::Air},
         }};
-        radio_subtitles::drawSubtitle(gameWindow, preview, showPolice ? POLICE_PREVIEW : radio_subtitles::PoliceDisplay{}, now);
+        radio_subtitles::drawSubtitle(gameWindow, preview, showPolice ? POLICE_PREVIEW : radio_subtitles::PoliceDisplay{},
+            now, radioScale, policeScale);
     };
     static const radio_subtitles::SubtitlePanel emptyPanel;
     radio_subtitles::PoliceSubtitles police;
@@ -216,6 +217,7 @@ void runSubtitles() {
     bool policeInitialized = false;
     ULONGLONG policeResume = 0;
     bool wheelPlaying = false;
+    bool wheelActive = false;
     ULONGLONG nextLocal = 0;
     while (true) {
         const ULONGLONG now = GetTickCount64();
@@ -260,6 +262,7 @@ void runSubtitles() {
             const bool paused = radio_subtitles::playbackPaused(gameBase, reason);
             const auto wheel = local::updateWheel(gameBase, available, options, local::currentPlayback(), paused);
             wheelPlaying = wheel.tuned;
+            wheelActive = wheel.active;
             local::updateLocalRadio(now, wheel, paused);
             // 等待前台游戏画面稳定，避免提示在加载画面或菜单中消失。
             if (announcePending) {
@@ -272,12 +275,12 @@ void runSubtitles() {
                 }
             }
 #ifndef RADIO_PUBLIC_BUILD
-            local::pollRadioProbe(gameBase, now, wheel.tuned, paused);
+            local::pollRadioProbe(gameBase, now, wheel.active, paused);
 #endif
         }
         const bool inputAllowed=gameWindow && gameWindow==GetForegroundWindow() &&
             !local::settingsOpen() && !radio_subtitles::playbackPaused(gameBase,reason);
-        local::pollRadioControls(gameBase,inputAllowed,wheelPlaying);
+        local::pollRadioControls(gameBase,inputAllowed,wheelActive,wheelPlaying);
         const std::string_view block = reason ? reason : "";
         if (block != previousBlock) {
             char message[144]{};
@@ -315,9 +318,12 @@ void runSubtitles() {
                 police.poll(gameBase, now, (std::max)(resumeAfter, policeResume),
                             radio_subtitles::isLocalPlayerWanted(), options.ambient, options.ambientOpacity);
             }
-            const bool tuned = wheelPlaying && radio_subtitles::allowLocalCaptions(
+            const bool localAllowed = radio_subtitles::allowLocalCaptions(
                 radio_subtitles::vehicleRadioState(), local::STATION_ID);
-            auto radio = tuned ? radio_subtitles::RadioSnapshot{} : radio_subtitles::readRadioSnapshot();
+            const bool tuned = wheelPlaying && localAllowed;
+            // 外部收音机或下车续播只输出自电台音频，不显示字幕，也不回退到原版电台字幕。
+            const bool suppressNative = wheelActive && localAllowed;
+            auto radio = tuned || suppressNative ? radio_subtitles::RadioSnapshot{} : radio_subtitles::readRadioSnapshot();
             // 下车瞬间游戏接口仍可能返回克隆模板的曲目，不能显示成原版歌词。
             if (radio.stationHash == local::STATION_ID) radio = {};
             const auto track = subtitleCatalog.find(radio.trackHash);
@@ -399,9 +405,10 @@ void runSubtitles() {
         if (!gameWindow || IsIconic(gameWindow)) {
             radio_subtitles::hideSubtitleWindow();
         } else if (options.subtitles && now < previewUntil) {
-            drawPreview(gameWindow,options.police,now);
+            drawPreview(gameWindow,options.police,now,options.radioScale/100.f,options.policeScale/100.f);
         } else if (displayedTrack || policeLines.front().text) {
-            radio_subtitles::drawSubtitle(gameWindow, displayedTrack ? panel : emptyPanel, policeLines, now);
+            radio_subtitles::drawSubtitle(gameWindow, displayedTrack ? panel : emptyPanel, policeLines, now,
+                options.radioScale/100.f, options.policeScale/100.f);
         } else {
             radio_subtitles::hideSubtitleWindow();
         }
@@ -421,6 +428,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptRegister(module, runSubtitles);
         keyboardHandlerRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        local::releaseSettingsInput();
         keyboardHandlerUnregister(onKeyboard);
         scriptUnregister(module);
     }

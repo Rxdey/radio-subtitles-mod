@@ -45,7 +45,8 @@ struct Runtime {
 extern Runtime state;
 
 void startLocalRadio(const fs::path& dir);
-struct WheelPlayback { bool tuned; bool decode; };
+// tuned 仅表示玩家自己的电台选中自电台（用于字幕）；active 表示任一收音机正在播放自电台（用于切台控制）。
+struct WheelPlayback { bool tuned; bool decode; bool active; };
 void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused);
 bool onLocalKey(DWORD key, bool alt);
 Settings currentSettings();
@@ -54,7 +55,7 @@ void beginScan(bool rebuild);
 void reloadStations();
 void switchSource();
 void stepStation(int step);
-void pollRadioControls(std::uintptr_t game, bool allowed, bool tuned);
+void pollRadioControls(std::uintptr_t game, bool allowed, bool active, bool playerTuned);
 void changeBroadcastFeed(void* stream, BOOL (WINAPI* pull)(void*, unsigned, float*, float*, unsigned*) noexcept);
 bool startWorker(LPTHREAD_START_ROUTINE entry);
 WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& settings, const Playback& playback, bool paused);

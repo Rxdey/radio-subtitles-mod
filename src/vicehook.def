@@ -1,6 +1,7 @@
 LIBRARY ViceHook.dll
 EXPORTS
     blockGameInput
+    blockGameKey
     drawRect
     drawText
     scriptRegister

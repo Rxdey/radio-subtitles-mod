@@ -9,19 +9,11 @@ template<class T> T field(std::uintptr_t address) noexcept {
     return *reinterpret_cast<const volatile T*>(address);
 }
 
-bool ownsSound(std::uintptr_t game, const NativeTarget& t, ULONGLONG now) noexcept {
-    if (!t.manager || !t.station || !t.asset || t.sound > 0xcc || (t.vehicleOnly ? now >= t.vehicleUntil : (!t.exterior && t.voice == UINT32_MAX)) ||
+bool ownsStation(std::uintptr_t game, const NativeTarget& t) noexcept {
+    if (!t.manager || !t.station || !t.asset || t.sound > 0xcc ||
         field<std::uintptr_t>(game + 0xAB5CDF8) != t.manager ||
         field<std::uintptr_t>(t.station + 0x360) != t.asset ||
-        field<unsigned>(t.asset + 8) != STATION_ID || field<unsigned>(t.station + 0x61c) != t.voice ||
-        field<WORD>(t.station + 8) != t.sound) return false;
-
-    // 上下车时 CURRENT 在本台和空指针之间切换，波形却仍在出声。
-    // 只桥接已确认的车载流，其他台、过期状态或失效的玩家 voice 都不能借此接管。
-    const auto current = field<std::uintptr_t>(t.manager + 0xf60);
-    if (current && current != t.station) return false;
-    const bool changedView = (current == 0) != t.exterior;
-    if (changedView && (now >= t.vehicleUntil || t.voice == UINT32_MAX)) return false;
+        field<unsigned>(t.asset + 8) != STATION_ID || field<WORD>(t.station + 8) != t.sound) return false;
 
     // 只对候选波形复核全表，防止相邻两次脚本轮询之间切台或编号被复用。
     const auto count = field<unsigned>(t.manager + 0x840);
@@ -37,6 +29,20 @@ bool ownsSound(std::uintptr_t game, const NativeTarget& t, ULONGLONG now) noexce
     return found;
 }
 
+bool ownsSound(std::uintptr_t game, const NativeTarget& t, ULONGLONG now) noexcept {
+    if (!ownsStation(game, t)) return false;
+    if ((t.vehicleOnly ? now >= t.vehicleUntil : (!t.exterior && t.voice == UINT32_MAX)) ||
+        field<unsigned>(t.station + 0x61c) != t.voice) return false;
+
+    // 上下车时 CURRENT 在本台和空指针之间切换，波形却仍在出声。
+    // 只桥接已确认的车载流，其他台、过期状态或失效的玩家 voice 都不能借此接管。
+    const auto current = field<std::uintptr_t>(t.manager + 0xf60);
+    if (current && current != t.station) return false;
+    const bool changedView = (current == 0) != t.exterior;
+    if (changedView && (now >= t.vehicleUntil || t.voice == UINT32_MAX)) return false;
+    return true;
+}
+
 bool inWavePool(std::uintptr_t game, std::uintptr_t wave) noexcept {
     const auto pool = game + 0x9AF29F8;
     const auto begin = field<std::uintptr_t>(pool);
@@ -50,7 +56,7 @@ bool inWavePool(std::uintptr_t game, std::uintptr_t wave) noexcept {
 FrameResult writeFrame(std::uintptr_t game, const NativeTarget& t,
                        std::uintptr_t wave, AudioFeed stream, ULONGLONG now) noexcept {
     if (field<WORD>(wave + 0x34) != t.sound) return FrameResult::Other;
-    if (!ownsSound(game, t, now)) return FrameResult::Rejected;
+    if (!(t.unattended ? ownsStation(game, t) : ownsSound(game, t, now))) return FrameResult::Rejected;
     const auto clock = field<std::uintptr_t>(game + 0xA924088);
     WaveSlots slots{};
     if (!clock || !readWaveSlots(game, wave, slots)) return FrameResult::Rejected;

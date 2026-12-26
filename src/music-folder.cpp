@@ -14,7 +14,7 @@ void applySettings(const Settings& settings, bool fromFile) {
     if (state.settings.folder != settings.folder) {
         state.status = state.toast = radio_ui::pick(L"音乐目录已更改，请手动扫描建立索引", L"Folder changed. Scan to build the index.");
     }
-    if (state.settings.nativeAudio != settings.nativeAudio || state.settings.online != settings.online ||
+    if (state.settings.online != settings.online ||
         state.settings.stationId != settings.stationId) {
         // 等待下一次轮盘确认，禁止在旧电台上启动另一条音频路径。
         state.playing = false;

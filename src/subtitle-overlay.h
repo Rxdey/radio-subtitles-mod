@@ -39,6 +39,7 @@ struct SubtitlePanel {
 
 OverlayText layoutText(const char* text);
 OverlayText layoutCueText(const char* text);
-void drawSubtitle(HWND gameWindow, const SubtitlePanel& panel, const PoliceDisplay& police, ULONGLONG now);
+void drawSubtitle(HWND gameWindow, const SubtitlePanel& panel, const PoliceDisplay& police, ULONGLONG now,
+                  float radioScale = 1.0f, float policeScale = 1.0f);
 
 }

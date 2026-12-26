@@ -44,8 +44,9 @@ void checkPoliceLayout() {
     drawSubtitle(GetDesktopWindow(), {}, police, 1100);
     expect(captured.size() == 4, "Ambient row plus full police history");
     const auto ambient = captured.front();
-    expect(ambient.top + ambient.backgroundHeight < normal.top && captured[1].top == normal.top &&
-        captured[2].top == officer.top && ambient.right == normal.right, "Independent ambient position");
+    expect(ambient.top + ambient.backgroundHeight < captured[1].top &&
+        captured[1].top < captured[2].top && captured[2].top < captured[3].top &&
+        ambient.right == captured[1].right, "Independent ambient position");
     expect(ambient.color == 0xFFFFFFFF && ambient.backgroundColor == 127 &&
         !ambient.variables.front().length, "White text over 50 percent black");
     expect(std::abs(ambient.size - normal.size * .8f) < .00001f &&
@@ -104,7 +105,80 @@ void checkLayout() {
     expect(item("当前句").top < top - .01f, "No empty artist slot");
     panel.singleLineSpeech = true;
     render(1700);
-    expect(std::abs(item("当前句").top - .555f) < .00001f, "Speech position unchanged");
+    expect(std::abs(item("当前句").top - .568f) < .00001f, "Speech position unchanged");
+}
+
+void checkScaleLayout() {
+    SubtitlePanel panel;
+    panel.headings = {layoutText("自电台"), layoutText("歌名"), layoutText("歌手")};
+    panel.lines = {layoutCueText("上一句"), layoutCueText("当前句"), layoutCueText("下一句")};
+    PoliceDisplay police{};
+    police[0] = {"调度 | 7-2-4号警组，请回应。", 1.f, {}, PoliceSpeaker::Dispatch};
+    drawSubtitle(GetDesktopWindow(), panel, police, 1000);
+    const auto baseAnchor = item("自电台");
+    const auto baseHeading = item("歌名");
+    const auto baseLyric = item("当前句");
+    const auto basePolice = item("调度 | 7-2-4号警组，请回应。");
+
+    drawSubtitle(GetDesktopWindow(), panel, police, 1000, 2.f, 1.f);
+    const auto radioAnchor = item("自电台");
+    const auto radioHeading = item("歌名");
+    const auto radioLyric = item("当前句");
+    const auto radioPolice = item("调度 | 7-2-4号警组，请回应。");
+    expect(std::abs(radioAnchor.top - baseAnchor.top) < .00001f &&
+        std::abs(radioAnchor.size - baseAnchor.size * 2.f) < .00001f &&
+        radioHeading.top > baseHeading.top && radioHeading.size > baseHeading.size &&
+        radioLyric.top > baseLyric.top && radioLyric.size > baseLyric.size,
+        "Radio scale grows downward from the divider");
+    expect(std::abs(radioPolice.top - basePolice.top) < .00001f &&
+        std::abs(radioPolice.size - basePolice.size) < .00001f, "Police scale stays independent");
+
+    drawSubtitle(GetDesktopWindow(), panel, police, 1000, 1.f, 2.f);
+    const auto scaledPolice = item("调度 | 7-2-4号警组，请回应。");
+    const auto unchangedLyric = item("当前句");
+    expect(std::abs(scaledPolice.top + scaledPolice.backgroundHeight -
+                    (basePolice.top + basePolice.backgroundHeight)) < .00001f &&
+        scaledPolice.top < basePolice.top && scaledPolice.size > basePolice.size &&
+        std::abs(unchangedLyric.top - baseLyric.top) < .00001f,
+        "Police scale grows upward from the divider");
+}
+
+void checkExtremeScaleBounds() {
+    const std::string longLine =
+        "This is a deliberately very long bilingual lyric line used to verify adaptive wrapping at large font sizes";
+    SubtitlePanel panel;
+    panel.headings = {layoutText("自电台"), layoutText("Long song title"), layoutText("Artist")};
+    for (auto& line : panel.lines) line = layoutCueText(longLine.c_str());
+    for (auto& original : panel.originals) original = layoutText("Original lyric text that also needs to fit");
+    PoliceDisplay police{};
+    police[0] = {"调度 | 这是一条用于测试大字布局和向上扩展的背景调度消息", 1.f, {}, PoliceSpeaker::Dispatch, true, .5f};
+    police[1] = {"调度 | 7-2-4号警组，请立即前往指定地点并回报现场情况。", 1.f, {}, PoliceSpeaker::Dispatch};
+    police[2] = {"警员 | ［收到，正在前往］", 1.f, {}, PoliceSpeaker::Officer};
+    police[3] = {"空警 | ［空中警组已到场］", 1.f, {}, PoliceSpeaker::Air};
+
+    for (float scale : {0.75f, 2.0f}) {
+        drawSubtitle(GetDesktopWindow(), panel, police, 1000, scale, scale);
+        expect(!captured.empty(), "Extreme scale produced no draws");
+        std::vector<SubtitleDraw> boxes;
+        for (const auto& row : captured) {
+            const bool isPolice = row.backgroundHeight > 0.f;
+            const float bottom = row.top + (isPolice ? row.backgroundHeight : row.size * 1.15f);
+            if (isPolice) {
+                expect(row.top >= .18f && row.top + row.backgroundHeight <= .5f,
+                    "Police subtitle left its upper region at extreme scale");
+                for (const auto& placed : boxes) {
+                    expect(row.top + row.backgroundHeight <= placed.top + .00001f ||
+                           placed.top + placed.backgroundHeight <= row.top + .00001f,
+                        "Police rows overlap at extreme scale");
+                }
+                boxes.push_back(row);
+            } else {
+                expect(row.top >= .5f && bottom <= .95f,
+                    "Radio subtitle left its lower region at extreme scale");
+            }
+        }
+        expect(!boxes.empty(), "Extreme scale lost police rows");
+    }
 }
 }
 
@@ -119,6 +193,8 @@ void (*__imp_logLine)(const char*) = +[](const char* message) { std::cerr << mes
 int main() {
     try {
         checkLayout();
+        checkScaleLayout();
+        checkExtremeScaleBounds();
         checkPoliceLayout();
         std::cout << "Checked single, bilingual and mixed lyrics, heading sizes and scrolling.\n";
         return 0;

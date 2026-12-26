@@ -263,6 +263,41 @@ void checkRoute() {
     check(refreshWheelSong(f.manager) && *reinterpret_cast<BYTE*>(f.manager + 0x978) == 1 &&
         *reinterpret_cast<std::uintptr_t*>(f.manager + 0xf60) == clone &&
         f.sync() == WheelResult::Playing, "Refresh current song without retuning");
+    {
+        // 玩家电台切到其他频道且没有玩家 voice 时，第三方收音机仍播放克隆电台。
+        NativeTarget self{};
+        check(nativeSelfStation(self) && self.manager == f.manager && self.station == clone &&
+            self.asset == *reinterpret_cast<std::uintptr_t*>(clone + 0x360) && self.sound == 165 &&
+            self.unattended && self.voice == UINT32_MAX, "third-party station lookup");
+        NativeTarget world{};
+        world.manager = self.manager;
+        world.station = self.station;
+        world.asset = self.asset;
+        world.sound = self.sound;
+        world.voice = UINT32_MAX;
+        world.unattended = true;
+        put(f.wave + 0x34, WORD(165));
+        put(f.manager + 0xf60, f.other);
+        put(clone + 0x61c, UINT32_MAX);
+        Song worldSong;
+        worldSong.file = makeWave(48000, 2);
+        MixerStream worldStream(worldSong, 0);
+        check(worldStream.update(100) == 0, "third-party prebuffer");
+        check(mixNativeFrame(f.game, world, f.wave, &worldStream) == FrameResult::Written &&
+            f.samples[276] > .1f, "third-party radio self audio");
+        AudioFeed empty{};
+        check(mixNativeFrame(f.game, world, f.wave, empty) == FrameResult::Silence &&
+            f.samples[276] == 0, "third-party radio waits for feed");
+        put(f.other + 8, WORD(165));
+        check(mixNativeFrame(f.game, world, f.wave, &worldStream) == FrameResult::Rejected,
+            "third-party radio rejects shared sound");
+        put(f.other + 8, WORD(1));
+        put(f.manager + 0xf60, clone);
+        put(clone + 0x61c, 3u);
+        check(mixNativeFrame(f.game, world, f.wave, &worldStream) == FrameResult::Written,
+            "third-party radio ignores player current state");
+        std::fill(f.samples.begin(), f.samples.end(), 7.f);
+    }
     Song song;
     song.file = makeWave(48000, 2);
     MixerStream stream(song, 0);
@@ -409,22 +444,20 @@ void checkOptions() {
     fs::remove(dir / CONFIG_FILE);
     fs::remove(dir / "self-radio.cfg");
     auto fresh = loadSettings(dir);
-    check(fresh.nativeAudio, "native audio on first run");
-    fresh.nativeAudio = false;
-    saveSettings(dir, fresh);
-    check(!loadSettings(dir).nativeAudio, "preserve independent audio on upgrade");
+    check(fresh.volume == 80, "default volume");
     fs::remove(dir / CONFIG_FILE);
     std::ofstream(dir / "self-radio.cfg", std::ios::binary)
         << "SelfRadio1\n\"\"\n\"自电台\"\n1 1 1 1 40\n1 1 1\n1 1 1 1 1\n886 1573 1575 ";
     auto options = loadSettings(dir);
-    check(options.useFilename && !options.nativeAudio && options.volume == 40, "legacy output");
+    check(options.useFilename && options.volume == 40, "legacy output");
     check(options.keys[0] == (CTRL_ALT | '7'), "migrate old shortcut");
     check(!options.policeCapture, "diagnostics default off");
     options.policeCapture = true;
-    options.nativeAudio = true;
     check(options.ambient && options.ambientOpacity == 50, "legacy ambient default");
     options.ambient = false;
     options.ambientOpacity = 65;
+    options.radioScale = 135;
+    options.policeScale = 150;
     options.podcast = false;
     options.name = L"星河 #7";
     options.english = true;
@@ -433,6 +466,16 @@ void checkOptions() {
     options.unlockClub = true;
     saveSettings(dir, options);
     check(loadSettings(dir) == options, "saved output");
+    {
+        std::ifstream input(dir / CONFIG_FILE, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(input)), {});
+        const auto marker = text.find("[Radio]\n");
+        check(marker != std::string::npos, "radio section");
+        text.insert(marker + 8, "AudioMode=independent\n");
+        std::ofstream output(dir / CONFIG_FILE, std::ios::binary | std::ios::trunc);
+        output << text;
+    }
+    check(loadSettings(dir) == options, "ignore legacy AudioMode");
     auto disk = options;
     disk.keys[0] = CTRL_ALT | '8';
     saveSettings(dir, disk);

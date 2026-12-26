@@ -23,6 +23,9 @@ std::atomic<ULONGLONG> expires{}, lastFrame{};
 std::atomic<unsigned> calls{}, written{}, silent{}, rejected{};
 const wchar_t* statusText = radio_ui::pick(L"等待原生音频初始化", L"Initializing native audio");
 constexpr std::uintptr_t FRAME_RVA = 0x34EB0;
+constexpr unsigned NO_STATION_SOUND = UINT_MAX;
+std::atomic<std::uintptr_t> stationManager{}, stationObject{}, stationAsset{};
+std::atomic<unsigned> stationSound{NO_STATION_SOUND};
 
 BYTE WINAPI generate(void* wave) {
     const auto result = original(wave);
@@ -39,19 +42,44 @@ BYTE WINAPI generate(void* wave) {
         }
     }
 #endif
+    if (!result) return result;
     const auto deadline = expires.load(std::memory_order_relaxed);
-    if (!result || !deadline || now >= deadline || !TryAcquireSRWLockShared(&gate))
-        return result;
-    if (route.station) {
-        ++calls;
-        switch (mixNativeFrame(gameBase, route, reinterpret_cast<std::uintptr_t>(wave), owner.source, now)) {
-        case FrameResult::Written: lastFrame = now; ++written; break;
-        case FrameResult::Silence: lastFrame = now; ++silent; break;
-        case FrameResult::Rejected: ++rejected; break;
-        case FrameResult::Other: break;
+    const bool routeActive = deadline && now < deadline;
+    bool handled = false;
+    if (routeActive && TryAcquireSRWLockShared(&gate)) {
+        if (route.station) {
+            ++calls;
+            switch (mixNativeFrame(gameBase, route, reinterpret_cast<std::uintptr_t>(wave), owner.source, now)) {
+            case FrameResult::Written: lastFrame = now; ++written; handled = true; break;
+            case FrameResult::Silence: lastFrame = now; ++silent; handled = true; break;
+            case FrameResult::Rejected: ++rejected; break;
+            case FrameResult::Other: break;
+            }
         }
+        ReleaseSRWLockShared(&gate);
     }
-    ReleaseSRWLockShared(&gate);
+    // 玩家未选中自电台时，公寓收音机等第三方收音机仍可能播放克隆电台。
+    // 只接管已确认为克隆电台独占声音编号的波形，并等待播放线程接入解码数据。
+    const auto sound = stationSound.load(std::memory_order_acquire);
+    if (!handled && !routeActive && sound <= 0xcc && TryAcquireSRWLockShared(&gate)) {
+        NativeTarget world{};
+        world.manager = stationManager.load(std::memory_order_relaxed);
+        world.station = stationObject.load(std::memory_order_relaxed);
+        world.asset = stationAsset.load(std::memory_order_relaxed);
+        world.sound = static_cast<WORD>(sound);
+        world.voice = UINT32_MAX;
+        world.unattended = true;
+        switch (mixNativeFrame(gameBase, world, reinterpret_cast<std::uintptr_t>(wave), owner.source, now)) {
+        case FrameResult::Written:
+            lastFrame = now;
+            break;
+        case FrameResult::Silence:
+            lastFrame = now;
+            break;
+        default: break;
+        }
+        ReleaseSRWLockShared(&gate);
+    }
     return result;
 }
 
@@ -77,6 +105,7 @@ bool install(std::uintptr_t game) {
         return false;
     }
     // 只有已驻留并初始化 MinHook 的轮盘模块可以安装回调。
+    gameBase = game;
 #ifndef RADIO_PUBLIC_BUILD
     diagnosticBase.store(game);
 #endif
@@ -99,7 +128,7 @@ void report(const NativeTarget& target, ULONGLONG now) {
     previous = hits;
     if (target.station) {
         statusText = lastHit && now - lastHit < 2000 ? radio_ui::pick(L"自电台 · 已写入游戏混音", L"Native mix active")
-            : radio_ui::pick(L"等待有效声道，可切回独立播放", L"No channel. Try independent output.");
+            : radio_ui::pick(L"等待有效声道，请稍候", L"No channel yet. Wait a moment.");
         if (now < next) return;
     }
 #ifndef RADIO_PUBLIC_BUILD
@@ -122,11 +151,22 @@ void report(const NativeTarget& target, ULONGLONG now) {
 
 bool prepareNativeMixer(std::uintptr_t game) {
     static const bool ready = install(game);
-    if (!ready) statusText = radio_ui::pick(L"原生接口不可用，请切回独立播放", L"Native audio unavailable. Use independent output.");
+    if (!ready) statusText = radio_ui::pick(L"原生接口不可用，请完整重启游戏", L"Native audio unavailable. Restart the game.");
     return ready;
 }
 
 const wchar_t* nativeAudioStatus() { return statusText; }
+
+void setNativeStationSource(std::uintptr_t manager, std::uintptr_t station, std::uintptr_t asset, WORD sound) {
+    if (!manager || !station || !asset || sound > 0xcc) {
+        stationSound.store(NO_STATION_SOUND, std::memory_order_release);
+        return;
+    }
+    stationManager.store(manager, std::memory_order_relaxed);
+    stationObject.store(station, std::memory_order_relaxed);
+    stationAsset.store(asset, std::memory_order_relaxed);
+    stationSound.store(sound, std::memory_order_release);
+}
 
 void setResidentStatus(const wchar_t* status) { statusText = status; }
 
@@ -166,10 +206,10 @@ void routeNativeAudio(std::uintptr_t game, WheelResult status, const NativeTarge
     switch (status) {
     case WheelResult::Shared: statusText = radio_ui::pick(L"音源编号被共享，已停止替换", L"Shared source. Audio replacement stopped."); break;
     case WheelResult::SwitchAway: statusText = radio_ui::pick(L"请先切到其他电台，再切回自电台", L"Switch away from Self Radio and back."); break;
-    case WheelResult::Incompatible: statusText = radio_ui::pick(L"无法确认自电台音源，请切回独立播放", L"Unknown source. Try independent output."); break;
+    case WheelResult::Incompatible: statusText = radio_ui::pick(L"无法确认自电台音源，请重启游戏", L"Unknown source. Restart the game."); break;
     case WheelResult::Selected: statusText = radio_ui::pick(L"自电台 · 等待游戏分配音源", L"Waiting for an audio source"); break;
     case WheelResult::Available: statusText = radio_ui::pick(L"请在轮盘选择自电台", L"Select Self Radio on the wheel"); break;
-    case WheelResult::Disabled: statusText = radio_ui::pick(L"原生不可用，请完整重启或改用独立播放", L"Restart or use independent output."); break;
+    case WheelResult::Disabled: statusText = radio_ui::pick(L"原生不可用，请完整重启游戏", L"Native audio unavailable. Restart the game."); break;
     case WheelResult::Waiting: statusText = radio_ui::pick(L"等待电台初始化，若在 VCRR 请先换台", L"Waiting for radio. Switch away from VCRR."); break;
     default: statusText = radio_ui::pick(L"等待电台或游戏恢复播放", L"Waiting for playback"); break;
     }

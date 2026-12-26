@@ -14,5 +14,7 @@ void setResidentStatus(const wchar_t* status);
 void bindNativeStream(MixerStream* stream);
 void unbindNativeStream(MixerStream* stream);
 const wchar_t* nativeAudioStatus();
+// 发布第三方收音机使用的克隆电台声音编号，供音频线程识别非玩家声道。
+void setNativeStationSource(std::uintptr_t manager, std::uintptr_t station, std::uintptr_t asset, WORD sound);
 
 }

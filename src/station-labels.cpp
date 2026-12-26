@@ -161,7 +161,7 @@ static bool setWheelLabels(const wchar_t* name, const char* song, const char* si
 }
 
 WheelResult syncOutput(std::uintptr_t game, std::uintptr_t manager, bool enabled,
-                       bool native, bool unlockClub, NativeTarget& target) {
+                       bool unlockClub, NativeTarget& target) {
     // 隐藏台只控制可见性，不参与自电台的音频路由。
     const auto club = syncClub(manager, unlockClub);
     static auto lastClub = WheelResult::Disabled;
@@ -169,12 +169,21 @@ WheelResult syncOutput(std::uintptr_t game, std::uintptr_t manager, bool enabled
         lastClub = club;
         logError("Thrillbilly visibility: " + std::to_string(static_cast<int>(club)));
     }
-    if (native && enabled && !prepareNativeMixer(game)) return WheelResult::Disabled;
-    return syncWheel(manager, enabled, native ? &target : nullptr);
+    if (enabled && !prepareNativeMixer(game)) {
+        setNativeStationSource(0, 0, 0, 0xffff);
+        return WheelResult::Disabled;
+    }
+    const auto result = syncWheel(manager, enabled, &target);
+    NativeTarget self{};
+    if (enabled && nativeSelfStation(self))
+        setNativeStationSource(self.manager, self.station, self.asset, self.sound);
+    else
+        setNativeStationSource(0, 0, 0, 0xffff);
+    return result;
 }
 
 WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, const char* song,
-                       const char* singer, bool native, bool paused, bool unlockClub = false) {
+                       const char* singer, bool paused, bool unlockClub = false) {
     static bool attempted = false;
     static bool ready = false;
     if (!attempted && (enabled || unlockClub)) {
@@ -187,12 +196,12 @@ WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, c
     auto status = WheelResult::Disabled;
     if (ready) {
         status = ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(game + RADIO_MANAGER),
-            &manager, sizeof(manager), nullptr) ? syncOutput(game, manager, enabled, native, unlockClub, target)
+            &manager, sizeof(manager), nullptr) ? syncOutput(game, manager, enabled, unlockClub, target)
                                                 : WheelResult::Waiting;
     }
     static VehiclePlayback vehiclePlayback;
-    if (native && enabled && (target.station || vehiclePlayback.previous.station ||
-                              status == WheelResult::Available || status == WheelResult::Selected)) {
+    if (enabled && (target.station || vehiclePlayback.previous.station ||
+                    status == WheelResult::Available || status == WheelResult::Selected)) {
         const auto snapshot = vehicleRadioState();
         [[maybe_unused]] const auto raw = status;
         status = vehiclePlayback.follow(manager, status, target, snapshot, GetTickCount64());
@@ -216,8 +225,12 @@ WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, c
         vehiclePlayback = {};
     }
     routeNativeAudio(game, status, target, paused);
-    if (ready && setWheelLabels(name, song, singer, enabled && status == WheelResult::Playing)) {
-        if (!refreshWheelSong(manager)) logError("Wheel song refresh skipped: station changed or unavailable");
+    // 公寓等第三方收音机和车外续播播放克隆电台时，同样启用游戏内曲名标签。
+    const bool worldPlaying = enabled && recentNativeFrame(GetTickCount64()) &&
+        (status == WheelResult::Available || status == WheelResult::Selected || status == WheelResult::Exterior);
+    if (ready && setWheelLabels(name, song, singer, enabled && (status == WheelResult::Playing || worldPlaying))) {
+        if (!refreshWheelSong(manager) && status == WheelResult::Playing)
+            logError("Wheel song refresh skipped: station changed or unavailable");
     }
     return status;
 }
@@ -225,7 +238,7 @@ WheelResult driveWheel(std::uintptr_t game, bool enabled, const wchar_t* name, c
 // Insert 重载后，轮盘对象和文字回调仍归最初的模块持有，只通过稳定的 C 接口更新。
 extern "C" __declspec(dllexport) int WINAPI selfRadioNativeWheelV1(std::uintptr_t game, BOOL enabled,
     const wchar_t* name, const char* song, const char* singer) {
-    return static_cast<int>(driveWheel(game, enabled != FALSE, name, song, singer, false, false));
+    return static_cast<int>(driveWheel(game, enabled != FALSE, name, song, singer, false));
 }
 
 namespace {
@@ -241,11 +254,11 @@ void WINAPI observeScene(ULONGLONG now, BOOL loading, BOOL gameplay) {
 }
 
 int WINAPI tickWheel(std::uintptr_t game, BOOL enabled, const wchar_t* name, const char* song,
-        const char* singer, BOOL native, BOOL paused, BOOL club, const wchar_t* logo,
+        const char* singer, BOOL, BOOL paused, BOOL club, const wchar_t* logo,
         BOOL* recent, const wchar_t** status) {
     try {
         const auto result = driveWheel(game, enabled != FALSE, name, song, singer,
-            native != FALSE, paused != FALSE, club != FALSE);
+            paused != FALSE, club != FALSE);
         if (base == game && result != WheelResult::Waiting && result != WheelResult::Incompatible) {
             std::uintptr_t manager{};
             if (ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(game + RADIO_MANAGER),
@@ -264,7 +277,7 @@ int WINAPI tickWheel(std::uintptr_t game, BOOL enabled, const wchar_t* name, con
 
 }
 
-// 只有持有轮盘的驻留模块能授予新的混音会话。保留 V1 供旧版独立播放使用。
+// 只有持有轮盘的驻留模块能授予新的混音会话。保留 V1 供旧版模块重载衔接。
 extern "C" __declspec(dllexport) BOOL WINAPI selfRadioAttachV2(RadioBridge* out, unsigned bytes, unsigned frames) {
     if (!out || bytes != sizeof(RadioBridge) || frames != MIX_FRAMES || !base.load()) return FALSE;
     *out = {takeNativeFeed(), changeNativeFeed, tickWheel, observeScene};
@@ -357,18 +370,14 @@ WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& set
     WheelResult result{};
     BOOL recent = FALSE;
     if (owner.legacy) {
-        result = static_cast<WheelResult>(owner.legacy(game, enabled && !settings.nativeAudio,
-            settings.name.c_str(), song, singer));
-        if (settings.nativeAudio) {
-            result = WheelResult::Disabled;
-            routeNativeAudio(game, result, {}, true);
-        }
+        result = WheelResult::Disabled;
+        routeNativeAudio(game, result, {}, true);
     } else {
         const auto path = enabled && !settings.logo.empty()
             ? (state.dir / CONFIG_FILE).parent_path() / settings.logo : fs::path{};
         const wchar_t* status = nullptr;
         result = static_cast<WheelResult>(owner.bridge.tick(game, enabled, settings.name.c_str(), song, singer,
-            settings.nativeAudio, paused, settings.unlockClub, path.c_str(), &recent, &status));
+            TRUE, paused, settings.unlockClub, path.c_str(), &recent, &status));
         if (owner.bridge.generation && status) setResidentStatus(status);
     }
     static auto previous = WheelResult::Disabled;
@@ -377,13 +386,17 @@ WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& set
         logError(std::string("Wheel status: ") + NOTES[static_cast<int>(result)]);
         previous = result;
     }
+    // 字幕只跟随玩家自己的电台；公寓等第三方收音机只负责播放和显示曲名。
     const bool tuned = result == WheelResult::Playing && enabled;
     // 离车时只让实际请求音频的车辆消耗歌曲，不显示歌词。走远后恢复虚拟电台时钟。
-    const bool exterior = result == WheelResult::Exterior && recent != FALSE;
+    const bool exterior = result == WheelResult::Exterior && recent != FALSE && enabled;
+    // 公寓等第三方收音机播放克隆电台时同样视为自电台正在播放，但不依赖玩家轮盘选中。
+    const bool world = enabled && !paused && recent != FALSE &&
+        (result == WheelResult::Available || result == WheelResult::Selected);
+    const bool active = tuned || exterior || world;
     static NativeDecodeGate gate;
-    const bool nativeDecode = gate.shouldDecode(tuned && settings.nativeAudio && !paused,
-                                                recent != FALSE, GetTickCount64());
-    return {tuned, settings.nativeAudio ? nativeDecode || exterior : tuned};
+    const bool nativeDecode = gate.shouldDecode(tuned && !paused, recent != FALSE, GetTickCount64());
+    return {tuned, nativeDecode || exterior || world, active};
 }
 
 }

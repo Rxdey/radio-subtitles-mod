@@ -19,6 +19,7 @@ void drawSettings(HWND game, const std::wstring& title, const std::vector<MenuRo
 std::wstring shortcutName(WORD key);
 bool settingsOpen();
 bool captureSettingsKey(DWORD key, WORD modifiers);
+void releaseSettingsInput();
 void updateSettings(HWND game, ULONGLONG now);
 void chooseMusicFolder();
 void applySettings(const Settings& settings, bool fromFile = false);

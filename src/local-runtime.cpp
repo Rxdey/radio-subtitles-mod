@@ -19,7 +19,6 @@ namespace {
 // 后台限帧可能让脚本回调间隔超过半秒，预留两帧 1 FPS 的余量，仍防止脚本退出后持续播放。
 constexpr ULONGLONG STALL_MS = 2200;
 constexpr ULONGLONG IDLE_MS = 8000;
-constexpr ULONGLONG MAX_RETRY_MS = 4000;
 
 void notify(std::wstring message) {
     const std::lock_guard lock(state.mutex);
@@ -82,29 +81,21 @@ Input takeInput() {
 class Player {
 public:
     ~Player() { close(); }
-    void releaseOutput() { close(); output_.reset(); }
 
     Playback tick(const Input& input, ULONGLONG now) {
         const auto& options = input.options;
         const auto& library = *input.library;
         const auto elapsed = now >= last_ && now - last_ <= STALL_MS ? now - last_ : 0;
         last_ = now;
-        if (native_ != options.nativeAudio) {
-            releaseOutput();
-            native_ = options.nativeAudio;
-            retryAt_ = 0;
-            failed_ = 0;
-        }
         if (library_ != input.library || random_ != options.random) {
             close();
-            retryAt_ = 0;
             library_ = input.library;
             random_ = options.random;
             order_.reset(library, random_);
             failed_ = 0;
         }
         if (options.enabled && options.online) {
-            if (stream_ || mixer_) releaseOutput();
+            if (mixer_) close();
             if (options.clock && !input.paused && !library.songs.empty() && library.root==options.folder)
                 order_.advance(library,elapsed);
             if (!input.tuned || input.paused) { broadcast_.stop(); return {}; }
@@ -116,7 +107,6 @@ public:
             return {};
         }
         if (input.step && input.tuned) {
-            retryAt_ = 0;
             close();
             order_.step(input.step);
             failed_ = 0;
@@ -128,32 +118,24 @@ public:
             if (!input.paused && options.clock) order_.advance(library, elapsed);
             return {};
         }
-        if (failed_ >= library.songs.size() || now < retryAt_) return {};
+        if (failed_ >= library.songs.size()) return {};
         const auto& song = library.songs[order_.current()];
         try {
-            if (!stream_ && !mixer_) {
+            if (!mixer_) {
                 if (!fs::is_directory(library.root)) {
                     failed_ = library.songs.size();
                     logError("Music directory offline", library.root);
                     notify(radio_ui::pick(L"自电台目录不可用，请检查路径", L"Music folder unavailable. Check the path."));
                     return {};
                 }
-                if (native_) {
-                    mixer_ = std::make_unique<MixerStream>(song, order_.offsetMs);
-                    mixer_->update(options.volume);
-                    bindNativeStream(mixer_.get());
-                } else {
-                    if (!output_) output_ = openOutput();
-                    stream_ = std::make_unique<AudioStream>(song, order_.offsetMs, options.volume, output_);
-                }
-                if (retryAt_) logError("Output restored at " + std::to_string(order_.offsetMs) + " ms");
-                retryAt_ = 0;
-                retryMs_ = 250;
+                mixer_ = std::make_unique<MixerStream>(song, order_.offsetMs);
+                mixer_->update(options.volume);
+                bindNativeStream(mixer_.get());
 #ifndef RADIO_PUBLIC_BUILD
                 logError("Playing at " + std::to_string(order_.offsetMs) + " ms", song.file);
 #endif
             }
-            const int position = native_ ? mixer_->update(options.volume) : stream_->update(options.volume);
+            const int position = mixer_->update(options.volume);
             if (position < 0) {
                 close();
                 order_.step(1);
@@ -184,15 +166,6 @@ public:
                 track_ = std::move(track);
             }
             return {track_, position};
-        } catch (const OutputError& error) {
-            // 设备不可用和解码失败分开处理，保留同一首歌与最后成功输出的位置。
-            close();
-            output_.reset();
-            if (!retryAt_) notify(radio_ui::pick(L"自电台正在重新连接音频设备", L"Reconnecting audio device"));
-            logError(std::string(error.what()) + ", retry same track in " + std::to_string(retryMs_) + " ms");
-            retryAt_ = GetTickCount64() + retryMs_;
-            retryMs_ = (std::min)(MAX_RETRY_MS, retryMs_ * 2);
-            return {};
         } catch (const std::exception& error) {
             logError(error.what(), song.file);
             close();
@@ -215,18 +188,12 @@ private:
 #endif
             mixer_.reset();
         }
-        stream_.reset();
         track_.reset();
     }
 
     std::shared_ptr<const Library> library_;
     std::shared_ptr<const SubtitleTrack> track_;
-    std::shared_ptr<AudioOutput> output_;
-    std::unique_ptr<AudioStream> stream_;
     std::unique_ptr<MixerStream> mixer_;
-    bool native_ = false;
-    ULONGLONG retryAt_ = 0;
-    ULONGLONG retryMs_ = 250;
     Playlist order_;
     BroadcastPlayer broadcast_;
     Settings labels_;
@@ -250,7 +217,6 @@ void runPlayer() {
             auto paused = takeInput();
             paused.paused = true;
             player.tick(paused, now);
-            player.releaseOutput();
             suspended = std::move(active);
             break;
         }
@@ -352,7 +318,7 @@ void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
         const std::lock_guard lock(state.mutex);
         state.paused = paused;
         state.playing = wheel.decode;
-        state.tuned = wheel.tuned;
+        state.tuned = wheel.active;
         if (state.settings.online) channelStep = std::exchange(state.skip,0);
         if (!state.audioRunning && !state.audioFailed && state.settings.enabled &&
             (state.settings.online ? wheel.decode : !state.library->songs.empty())) {
@@ -360,7 +326,7 @@ void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
         }
         if (!paused) toast.swap(state.toast);
     }
-    if (channelStep && wheel.tuned) {
+    if (channelStep && wheel.active) {
         try { stepStation(channelStep); }
         catch (const std::exception& e) { logError(e.what()); toast=radio_ui::pick(L"无法切换频道", L"Could not switch station"); }
     }

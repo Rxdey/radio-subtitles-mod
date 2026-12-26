@@ -1,5 +1,4 @@
 #include "local-audio.h"
-#include "radio-gain.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -270,70 +269,6 @@ bool PcmReader::next(std::vector<BYTE>& buffer) {
     }
     if (!impl_->ended) throw std::runtime_error("Decoder returned too many empty samples");
     return false;
-}
-
-struct AudioStream::Impl : SongDecoder {
-    std::shared_ptr<AudioOutput> output;
-    IXAudio2SourceVoice* source = nullptr;
-    std::array<std::vector<BYTE>, 8> blocks;
-    std::size_t next = 0;
-    bool started = false;
-    ULONGLONG lastActivity = 0;
-    UINT64 previousSamples = 0;
-
-    ~Impl() {
-        if (source) source->DestroyVoice();
-    }
-
-    void prepareOutput() {
-        if (!output) output = openOutput();
-        const auto hr = output->engine->CreateSourceVoice(&source, &format);
-        // 无效歌曲格式仍按坏文件跳过，丢失输出设备则等待同一首歌重试。
-        if (hr == XAUDIO2_E_INVALID_CALL || hr == E_INVALIDARG) require(hr, "Unsupported music format");
-        require<OutputError>(hr, "Create music voice");
-        lastActivity = GetTickCount64();
-    }
-
-};
-
-AudioStream::AudioStream(const Song& song, int offsetMs, int volume, std::shared_ptr<AudioOutput> output)
-    : impl_(std::make_unique<Impl>()) {
-    impl_->output = std::move(output);
-    impl_->prepare(song, offsetMs);
-    impl_->prepareOutput();
-    if (update(volume) < 0) throw std::runtime_error("Empty audio");
-}
-
-AudioStream::~AudioStream() = default;
-
-int AudioStream::update(int volume) {
-    auto& audio = *impl_;
-    XAUDIO2_VOICE_STATE state{};
-    audio.source->GetState(&state);
-    require<OutputError>(audio.source->SetVolume(static_cast<float>(std::clamp(volume,0,100)) / 100.0f), "Set music volume");
-    for (int reads = 0; !audio.ended && state.BuffersQueued < audio.blocks.size() && reads < 32; ++reads) {
-        auto& block = audio.blocks[audio.next];
-        audio.decode(block);
-        if (block.empty()) continue;
-        if (volume>100) RadioGain(volume).boostPcm(block,audio.format.nChannels);
-        XAUDIO2_BUFFER buffer{};
-        buffer.AudioBytes = static_cast<UINT32>(block.size());
-        buffer.pAudioData = block.data();
-        require<OutputError>(audio.source->SubmitSourceBuffer(&buffer), "Enqueue music");
-        audio.next = (audio.next + 1) % audio.blocks.size();
-        ++state.BuffersQueued;
-    }
-    if (!audio.started && state.BuffersQueued) {
-        require<OutputError>(audio.source->Start(), "Start local track");
-        audio.started = true;
-    }
-    if (audio.ended && !state.BuffersQueued) return -1;
-    if (audio.previousSamples != state.SamplesPlayed) {
-        audio.previousSamples = state.SamplesPlayed;
-        audio.lastActivity = GetTickCount64();
-    }
-    if (GetTickCount64() - audio.lastActivity > 5000) throw OutputError("Audio output stalled");
-    return static_cast<int>(audio.origin + state.SamplesPlayed * 1000 / audio.format.nSamplesPerSec);
 }
 
 }

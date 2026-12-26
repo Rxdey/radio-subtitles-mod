@@ -30,6 +30,8 @@ struct NativeTarget {
     bool exterior{};
     ULONGLONG vehicleUntil{};
     bool vehicleOnly{};
+    // 第三方收音机等非玩家声道只按克隆电台的独占声音编号识别，不依赖玩家 voice 或 CURRENT。
+    bool unattended{};
 };
 
 // 仅脚本线程使用。车内可根据车辆电台重新确认音源，车外只能沿用之前的独占音源。
@@ -44,6 +46,7 @@ struct VehiclePlayback {
 WheelResult syncClub(std::uintptr_t manager, bool enable);
 
 WheelResult syncWheel(std::uintptr_t manager, bool enabled, NativeTarget* route = nullptr);
+bool nativeSelfStation(NativeTarget& out);
 bool prepareWheelLabels(std::uintptr_t game);
 bool refreshWheelSong(std::uintptr_t manager);
 

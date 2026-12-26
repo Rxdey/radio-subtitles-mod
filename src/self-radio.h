@@ -43,7 +43,8 @@ struct Settings {
     bool policeCapture = false;
     bool ambient = true;
     int ambientOpacity = DEFAULT_AMBIENT_OPACITY;
-    bool nativeAudio = true;
+    int radioScale = 100;
+    int policeScale = 100;
     bool online = false;
     bool streamInfo = true;
     bool reconnect = true;

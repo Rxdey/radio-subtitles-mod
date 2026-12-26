@@ -27,10 +27,10 @@ Settings legacySettings(const fs::path& dir) {
         result.volume < 0 || result.volume > MAX_RADIO_VOLUME) {
         throw std::runtime_error("Invalid self-radio.cfg");
     }
-    // 早期配置只支持独立播放，迁移时保留原有行为。
-    result.nativeAudio = false;
+    // 旧配置末尾可能带有音频输出标记；独立播放已移除，忽略该字段。
+    bool legacyAudio{};
     in >> std::ws;
-    if (!in.eof() && !(in >> result.nativeAudio)) throw std::runtime_error("Invalid audio output setting");
+    if (!in.eof() && !(in >> legacyAudio)) throw std::runtime_error("Invalid audio output setting");
     result.name = wide(name);
     result.folder = wide(folder);
     result.quality = static_cast<QualityMode>(quality);
@@ -56,7 +56,6 @@ std::vector<Field> fields(const Settings& v) {
         {"General.Language", v.english ? "en-US" : "zh-CN"},
         {"Radio.Enabled", flag(v.enabled)}, {"Radio.Name", utf8(v.name)},
         {"Radio.Logo", utf8(v.logo.native())}, {"Radio.UnlockThrillbilly", flag(v.unlockClub)},
-        {"Radio.AudioMode", v.nativeAudio ? "native" : "independent"},
         {"Broadcast.Online",flag(v.online)}, {"Broadcast.Station",v.stationId},
         {"Broadcast.ShowTitle",flag(v.streamInfo)}, {"Broadcast.Reconnect",flag(v.reconnect)},
         {"Music.Folder", utf8(v.folder.native())}, {"Music.Recursive", flag(v.recursive)},
@@ -69,6 +68,8 @@ std::vector<Field> fields(const Settings& v) {
         {"Subtitles.SelfRadio", flag(v.localLyrics)}, {"Subtitles.Police", flag(v.police)},
         {"Subtitles.AmbientDispatch", flag(v.ambient)},
         {"Subtitles.AmbientOpacity", std::to_string(v.ambientOpacity)},
+        {"Subtitles.RadioScale", std::to_string(v.radioScale)},
+        {"Subtitles.PoliceScale", std::to_string(v.policeScale)},
         {"Diagnostics.PoliceCapture", flag(v.policeCapture)},
         {"Hotkeys.OpenSettings", hotkeyText(v.keys[0])}, {"Hotkeys.PreviousTrack", hotkeyText(v.keys[1])},
         {"Hotkeys.NextTrack", hotkeyText(v.keys[2])}
@@ -105,8 +106,8 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
     } else if (key == "radio.logo") v.logo = wide(raw);
     else if (key == "music.folder") v.folder = wide(raw);
     else if (key == "radio.audiomode") {
+        // 独立播放已移除，旧配置中的 AudioMode 不再生效。
         if (value != "native" && value != "independent") throw std::runtime_error("Invalid AudioMode");
-        v.nativeAudio = value == "native";
     } else if (key == "metadata.qualitysuffix") {
         if (value != "keep" && value != "known" && value != "last") throw std::runtime_error("Invalid QualitySuffix");
         v.quality = value == "keep" ? QualityMode::Keep : value == "known" ? QualityMode::Known : QualityMode::Last;
@@ -115,11 +116,18 @@ void parse(Settings& v, const std::string& key, const std::string& raw) {
         if (value == "dim" || value == "normal" || value == "true" || value == "1") v.ambient = true;
         else if (value == "hide" || value == "false" || value == "0") v.ambient = false;
         else throw std::runtime_error("Invalid AmbientDispatch");
-    } else if (key == "music.volume" || key == "subtitles.ambientopacity") {
-        auto& percent = key == "music.volume" ? v.volume : v.ambientOpacity;
+    } else if (key == "music.volume" || key == "subtitles.ambientopacity" ||
+               key == "subtitles.radioscale" || key == "subtitles.policescale") {
+        const bool scale = key == "subtitles.radioscale" || key == "subtitles.policescale";
+        auto& percent = key == "music.volume" ? v.volume :
+                        key == "subtitles.ambientopacity" ? v.ambientOpacity :
+                        key == "subtitles.radioscale" ? v.radioScale : v.policeScale;
+        const int minimum = scale ? 75 : 0;
+        const int maximum = key == "music.volume" ? MAX_RADIO_VOLUME :
+                            key == "subtitles.ambientopacity" ? 100 : 200;
         const auto end = value.data() + value.size();
         const auto n = std::from_chars(value.data(), end, percent);
-        if (n.ec != std::errc{} || n.ptr != end || percent < 0 || percent > (key == "music.volume" ? MAX_RADIO_VOLUME : 100))
+        if (n.ec != std::errc{} || n.ptr != end || percent < minimum || percent > maximum)
             throw std::runtime_error("Invalid percentage: " + key);
     } else throw std::runtime_error("Unknown config entry: " + key);
 }
@@ -184,10 +192,11 @@ void saveSettings(const fs::path& dir, const Settings& options) {
     temp += ".tmp";
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << "; UTF-8  自电台与字幕。修改后请在设置中重新载入，或重启游戏。\n"
-           "; Logo 相对本文件，换图后需重启游戏，留空关闭。AudioMode 默认 native（切换到此模式需重启游戏），可选 independent。\n"
+           "; Logo 相对本文件，换图后需重启游戏，留空关闭。音频输出固定为游戏原生混音，旧 AudioMode 配置会忽略。\n"
            "; 音量 0 至 200，100 为原始音量。QualitySuffix 可选 keep / known / last。\n"
            "; Police 可单独关闭实验性警用字幕。PoliceCapture 仅用于诊断，会产生大量日志。\n"
            "; 背景调度 AmbientDispatch 可选 true / false，AmbientOpacity 设置黑底不透明度（0–100），不影响白字。\n"
+           "; RadioScale 与 PoliceScale 设置电台字幕和警用字幕大小（75–200，100 为默认）。\n"
            "; Broadcast.Online 使用网络音源，Station 为频道 ID，ShowTitle 显示曲名，Reconnect 开启重连。\n"
            "; 快捷键只在此文件编辑，7 为主键盘，NumPad7 为数字小键盘。\n";
     std::string section;

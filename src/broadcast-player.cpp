@@ -1,7 +1,6 @@
 #include "broadcast-player.h"
 #include "language.h"
 #include "settings-hud.h"
-#include "local-audio.h"
 #include "vicehook-api.h"
 #include <algorithm>
 
@@ -37,9 +36,8 @@ void status(std::wstring line) {
 
 void BroadcastPlayer::stop() {
     if (!stream_) return;
-    // 先解除混音回调，再释放网络线程和播放设备，防止旧频道串音。
-    if (native_) changeBroadcastFeed(stream_.get(),nullptr);
-    monitor_.reset();
+    // 先解除混音回调，再释放网络线程，防止旧频道串音。
+    changeBroadcastFeed(stream_.get(),nullptr);
     stream_.reset();
     catalog_.reset();
     station_=nullptr;
@@ -50,24 +48,21 @@ void BroadcastPlayer::stop() {
 
 Playback BroadcastPlayer::tick(const std::shared_ptr<const net::Catalog>& catalog,const Settings& options,ULONGLONG now) {
     const auto* channel=catalog->select(options.stationId);
-    if (catalog_!=catalog || station_!=channel || native_!=options.nativeAudio || retry_!=options.reconnect) stop();
+    if (catalog_!=catalog || station_!=channel || retry_!=options.reconnect) stop();
     if (!channel || now<retryAfter_) return {};
     try {
         if (!stream_) {
             catalog_=catalog;
             station_=channel;
-            native_=options.nativeAudio;
             retry_=options.reconnect;
             stream_=std::make_unique<net::LiveStream>(*channel,channel->resolved,retry_);
-            if (native_) changeBroadcastFeed(stream_.get(),pullBroadcast);
-            else monitor_=std::make_unique<net::Monitor>();
+            changeBroadcastFeed(stream_.get(),pullBroadcast);
         }
         // 使用实际选中的频道（包括已禁用频道的回退），不替换目录或重连直播。
         {
             const std::lock_guard lock(state.mutex);
             stream_->volume(net::stationVolume(state.stationVolumes,channel->id,options.volume));
         }
-        if (monitor_) monitor_->pump(*stream_);
         const auto info=stream_->info();
         const auto line=info.live ? (options.streamInfo ? info.title : "") : streamLabel(info.status);
         if (!track_ || line!=previous_) {

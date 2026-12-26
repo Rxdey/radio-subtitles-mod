@@ -17,12 +17,15 @@
 namespace radio_subtitles {
 namespace {
 
+constexpr float DIVIDER_Y = 0.5f;
+constexpr float DIVIDER_GAP = 0.006f;
+constexpr float RADIO_TOP = DIVIDER_Y + DIVIDER_GAP;
+constexpr float POLICE_BOTTOM = DIVIDER_Y - DIVIDER_GAP;
 constexpr float RIGHT_X = 0.975f;
-constexpr float HEADING_Y = 0.493f;
 constexpr float HEADING_STEP = 0.014f;
 constexpr std::array HEADING_SIZES{0.0104f, 0.0115f, 0.0096f};
 constexpr float LYRIC_HEADER_GAP = 0.015f;
-constexpr float SPEECH_ROW_Y = 0.555f;
+constexpr float SPEECH_ROW_OFFSET = 0.062f;
 constexpr float ROW_STEP = 0.036f;
 constexpr float ACTIVE_SIZE = 0.0165f;
 constexpr float NEIGHBOR_SIZE = 0.0116f;
@@ -32,14 +35,14 @@ constexpr float ROW_GAP = 0.006f;
 constexpr float MAX_BODY_HEIGHT = 0.031f;
 constexpr float POLICE_RIGHT_X = 0.973f;
 constexpr float POLICE_PAD_X = 0.008f;
-constexpr float POLICE_CENTER_Y = 0.366f;
 constexpr float AMBIENT_SCALE = 0.80f;
-constexpr float AMBIENT_CENTER_Y = POLICE_CENTER_Y - 0.032f;
 constexpr float POLICE_RECT_HEIGHT = 0.022f;
-constexpr float POLICE_ROW_STEP = 0.024f;
+constexpr float POLICE_ROW_GAP = 0.0025f;
 constexpr float POLICE_SIZE = 0.0135f;
 constexpr float POLICE_LINE_WIDTH = 0.225f;
 constexpr float MAX_LINE_WIDTH = 0.37f;
+constexpr float MIN_SCALE = 0.75f;
+constexpr float MAX_SCALE = 2.0f;
 constexpr float BODY_WRAP_MIN_WIDTH = 18.0f;
 constexpr float WRAPPED_LINE_STEP = 1.16f;
 constexpr float MEASUREMENT_EM = 100.0f;
@@ -154,34 +157,37 @@ struct LyricRow {
     float step;
 };
 
-float lyricsTop(const SubtitlePanel& panel) {
+float lyricsTop(const SubtitlePanel& panel, float scale) {
     // 从最后一项有效标题起算，缺少歌手时也不预留空行。
     for (auto i = panel.headings.size(); i > 0; --i) {
         if (panel.headings[i - 1].text)
-            return HEADING_Y + static_cast<float>(i - 1) * HEADING_STEP + HEADING_SIZES[i - 1] + LYRIC_HEADER_GAP;
+            return RADIO_TOP + (static_cast<float>(i - 1) * HEADING_STEP + HEADING_SIZES[i - 1] +
+                                LYRIC_HEADER_GAP) * scale;
     }
-    return HEADING_Y;
+    return RADIO_TOP;
 }
 
-LyricRow measureRow(SubtitlePanel::RowMetrics line, float focus, float aspect) {
+LyricRow measureRow(SubtitlePanel::RowMetrics line, float focus, float aspect, float scale) {
     if (!line.visible) return {};
-    const float size = std::lerp(NEIGHBOR_SIZE, ACTIVE_SIZE, focus);
-    const float secondary = std::lerp(NEIGHBOR_ORIGINAL_SIZE, ORIGINAL_SIZE, focus);
+    const float size = std::lerp(NEIGHBOR_SIZE, ACTIVE_SIZE, focus) * scale;
+    const float secondary = std::lerp(NEIGHBOR_ORIGINAL_SIZE, ORIGINAL_SIZE, focus) * scale;
     const bool wrap = line.wrapWidth * size * aspect > MAX_LINE_WIDTH;
-    const float body = wrap ? MAX_BODY_HEIGHT : size * 1.21f;
+    const float body = wrap ? MAX_BODY_HEIGHT * scale : size * 1.21f;
     const float extra = line.bilingual ? secondary * 1.16f : 0;
-    return {size, secondary, body, body + extra + ROW_GAP};
+    return {size, secondary, body, body + extra + ROW_GAP * scale};
 }
 
-void drawLyrics(std::vector<SubtitleDraw>& draws, const SubtitlePanel& panel, float aspect, ULONGLONG now) {
+void drawLyrics(std::vector<SubtitleDraw>& draws, const SubtitlePanel& panel, float aspect, ULONGLONG now,
+                float scale) {
     const float elapsed = static_cast<float>(now - (std::min)(now, panel.rollStartedAt));
     const float remaining = panel.rollStartedAt ? (std::max)(0.f, 1.f - elapsed / ROLL_DURATION_MS) : 0.f;
     const float progress = 1.f - remaining * remaining;
-    const float top = panel.singleLineSpeech ? SPEECH_ROW_Y : lyricsTop(panel);
-    const std::array rows{measureRow(panel.metrics(0), 1.f - progress, aspect), measureRow(panel.metrics(1), progress, aspect),
-                          measureRow(panel.metrics(2), 0.f, aspect)};
+    const float top = panel.singleLineSpeech ? RADIO_TOP + SPEECH_ROW_OFFSET * scale : lyricsTop(panel, scale);
+    const std::array rows{measureRow(panel.metrics(0), 1.f - progress, aspect, scale),
+                          measureRow(panel.metrics(1), progress, aspect, scale),
+                          measureRow(panel.metrics(2), 0.f, aspect, scale)};
     // 首条可见歌词紧跟标题。切句时从旧的当前句位置上滚，兼容单双语交替。
-    const float previousY = top + measureRow(panel.outgoing, 0.f, aspect).step * (1.f - progress);
+    const float previousY = top + measureRow(panel.outgoing, 0.f, aspect, scale).step * (1.f - progress);
     const float currentY = previousY + rows[0].step;
     const std::array y{previousY, currentY, currentY + rows[1].step};
     const float previous = panel.previousHighlighted ? 255.f : DIMMED_CURRENT_ALPHA;
@@ -213,27 +219,48 @@ float policeTextWidth(const char* text) {
     return widths.emplace(text, measureSubtitle(text)).first->second;
 }
 
-void drawPolice(std::vector<SubtitleDraw>& draws, const PoliceDisplay& police, float aspect, float height) {
-    std::size_t playerRow = 0;
+void drawPolice(std::vector<SubtitleDraw>& draws, const PoliceDisplay& police, float aspect, float height,
+                float policeScale) {
+    struct Placed {
+        bool visible = false;
+        float size = 0, rectHeight = 0, width = 0, pad = 0, top = 0;
+    };
+    std::array<Placed, std::tuple_size_v<PoliceDisplay>> placed{};
     for (std::size_t index = 0; index < police.size() && police[index].text; ++index) {
         const auto& line = police[index];
         const auto alpha = static_cast<std::uint32_t>(line.opacity * 255.0f);
         if (!alpha) continue;
-        // 背景行固定在三条玩家通报上方，出现和淡出都不移动玩家通报。
-        const float scale = line.ambient ? AMBIENT_SCALE : 1.f;
+        const float scale = (line.ambient ? AMBIENT_SCALE : 1.f) * policeScale;
         const float pad = POLICE_PAD_X * aspect * scale;
         const float width = std::max(0.01f, policeTextWidth(line.text) * aspect);
         const float size = std::max(6.f / height, std::min(POLICE_SIZE * scale, POLICE_LINE_WIDTH * scale / width));
         const float rectHeight = std::max(POLICE_RECT_HEIGHT * scale, size * 1.55f);
-        const float center = line.ambient ? AMBIENT_CENTER_Y :
-            POLICE_CENTER_Y + static_cast<float>(playerRow++) * POLICE_ROW_STEP;
+        placed[index] = {true, size, rectHeight, width, pad, 0};
+    }
+    // 警用字幕以屏幕中线为上界，从底部向上堆叠，放大时整体向上扩展。
+    float cursor = POLICE_BOTTOM;
+    for (std::size_t index = police.size(); index-- > 0;) {
+        if (!placed[index].visible || police[index].ambient) continue;
+        placed[index].top = cursor - placed[index].rectHeight;
+        cursor = placed[index].top - POLICE_ROW_GAP * policeScale;
+    }
+    for (std::size_t index = police.size(); index-- > 0;) {
+        if (!placed[index].visible || !police[index].ambient) continue;
+        placed[index].top = cursor - placed[index].rectHeight;
+        cursor = placed[index].top - POLICE_ROW_GAP * policeScale;
+    }
+    for (std::size_t index = 0; index < police.size() && police[index].text; ++index) {
+        if (!placed[index].visible) continue;
+        const auto& line = police[index];
+        const auto& spot = placed[index];
+        const auto alpha = static_cast<std::uint32_t>(line.opacity * 255.0f);
         const float right = POLICE_RIGHT_X + POLICE_PAD_X * aspect;
         const bool officer = line.speaker == PoliceSpeaker::Officer;
         const bool air = line.speaker == PoliceSpeaker::Air;
         const auto color = line.ambient ? 0xFFFFFF00u : air ? POLICE_AIR_COLOR : officer ? POLICE_OFFICER_COLOR : POLICE_DISPATCH_COLOR;
-        SubtitleDraw row{line.text, right, center - rectHeight * .5f, size, color | alpha};
-        row.backgroundLeft = right - width * size - 2 * pad;
-        row.backgroundHeight = rectHeight;
+        SubtitleDraw row{line.text, right, spot.top, spot.size, color | alpha};
+        row.backgroundLeft = right - spot.width * spot.size - 2 * spot.pad;
+        row.backgroundHeight = spot.rectHeight;
         // 不透明度设置只作用于黑底，淡出动画仍同时作用于文字和底板。
         row.backgroundColor = line.ambient ? static_cast<std::uint32_t>(line.backgroundOpacity * line.opacity * 255.f) :
             (POLICE_BACKGROUND | static_cast<std::uint32_t>(line.opacity * 164.f));
@@ -279,21 +306,24 @@ OverlayText layoutCueText(const char* text) {
     return line;
 }
 
-void drawSubtitle(HWND gameWindow, const SubtitlePanel& panel, const PoliceDisplay& police, ULONGLONG now) {
+void drawSubtitle(HWND gameWindow, const SubtitlePanel& panel, const PoliceDisplay& police, ULONGLONG now,
+                  float radioScale, float policeScale) {
     RECT bounds{};
     if (!GetClientRect(gameWindow, &bounds) || bounds.right <= 0 || bounds.bottom <= 0) {
         return;
     }
 
+    radioScale = std::clamp(radioScale, MIN_SCALE, MAX_SCALE);
+    policeScale = std::clamp(policeScale, MIN_SCALE, MAX_SCALE);
     const float aspectScale = static_cast<float>(bounds.bottom) / static_cast<float>(bounds.right);
     std::vector<SubtitleDraw> draws;
     draws.reserve(36);
-    drawPolice(draws, police, aspectScale, static_cast<float>(bounds.bottom));
+    drawPolice(draws, police, aspectScale, static_cast<float>(bounds.bottom), policeScale);
     for (std::size_t index = 0; index < panel.headings.size(); ++index) {
         const auto& heading = panel.headings[index];
-        const float y = HEADING_Y + static_cast<float>(index) * HEADING_STEP;
+        const float y = RADIO_TOP + static_cast<float>(index) * HEADING_STEP * radioScale;
         constexpr float TITLE_LIMIT = 0.205f;
-        const auto size = HEADING_SIZES[index];
+        const auto size = HEADING_SIZES[index] * radioScale;
         const auto width = heading.width * size * aspectScale;
         if (index != 1 || !panel.titleStartedAt || width <= TITLE_LIMIT) {
             drawRight(draws, heading, y, size, HEADING_COLOR, aspectScale);
@@ -314,7 +344,7 @@ void drawSubtitle(HWND gameWindow, const SubtitlePanel& panel, const PoliceDispl
         }
     }
 
-    drawLyrics(draws, panel, aspectScale, now);
+    drawLyrics(draws, panel, aspectScale, now, radioScale);
     submitSubtitleFrame(gameWindow, std::move(draws), now);
 }
 

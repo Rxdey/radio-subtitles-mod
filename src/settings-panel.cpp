@@ -14,7 +14,7 @@ namespace radio_subtitles::local {
 namespace {
 
 enum class Page { Main, Song, Subtitles, Broadcast, Local, More };
-enum class Action { Language, Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Reload, Defaults, Probe, Output, AmbientOpacity, Broadcast, Source, Channel, ReloadStations, TuneStation, Local, More };
+enum class Action { Language, Toggle, Name, Volume, Random, Quality, Directory, Scan, Rebuild, Song, Subtitles, Reload, Defaults, Probe, AmbientOpacity, RadioScale, PoliceScale, Broadcast, Source, Channel, ReloadStations, TuneStation, Local, More };
 
 struct Entry {
     MenuRow row;
@@ -31,6 +31,7 @@ struct Menu {
     WORD input = 0;
     MenuButton back, resetVolume;
     bool volumeSelected = false;
+    bool scaleSelected = false;
     bool waitForRelease = false;
     int repeatDirection = 0;
     ULONGLONG repeatAt = 0;
@@ -42,6 +43,43 @@ struct Menu {
 };
 
 Menu menu;
+std::uint32_t inputOwner{};
+
+struct InputOwnerApi {
+    using Push = std::uint32_t (WINAPI*)(HMODULE, const char*, std::uint32_t);
+    using Pop = void (WINAPI*)(std::uint32_t);
+    Push push{};
+    Pop pop{};
+};
+const InputOwnerApi& inputOwnerApi() {
+    static const auto api = [] {
+        InputOwnerApi result;
+        const auto module = GetModuleHandleW(L"ViceHook.dll");
+        if (module) {
+            result.push = reinterpret_cast<InputOwnerApi::Push>(GetProcAddress(module, "inputOwnerPush"));
+            result.pop = reinterpret_cast<InputOwnerApi::Pop>(GetProcAddress(module, "inputOwnerPop"));
+            if (!result.push || !result.pop) result = {};
+        }
+        return result;
+    }();
+    return api;
+}
+
+void updateInputOwner(bool active) {
+    const auto& api = inputOwnerApi();
+    if (active && !inputOwner && api.push) {
+        HMODULE self{};
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&settingsOpen), &self)) {
+            inputOwner = api.push(self, "RadioSubtitles menu", 3u);
+        }
+    } else if (!active && inputOwner && api.pop) {
+        api.pop(inputOwner);
+        inputOwner = 0;
+    }
+}
+
 auto titles() { return std::array{radio_ui::pick(L"自电台", L"Self Radio"), radio_ui::pick(L"歌曲信息", L"Song details"), radio_ui::pick(L"字幕显示", L"Subtitles"), radio_ui::pick(L"网络广播", L"Internet radio"), radio_ui::pick(L"本地音乐", L"Local music"), radio_ui::pick(L"更多设置", L"More settings")}; }
 auto quality() { return std::array{radio_ui::pick(L"保留", L"Keep"), radio_ui::pick(L"移除 H / HQ / SQ", L"Strip H / HQ / SQ"), radio_ui::pick(L"移除最后一段", L"Strip last part")}; }
 
@@ -128,7 +166,7 @@ std::vector<Entry> entries(const Snapshot& s) {
         add(radio_ui::pick(L"网络广播", L"Internet radio"), Action::Broadcast, radio_ui::pick(L"选择已勾选的频道，或重新载入桌面工具保存的配置。", L"Tune in or reload stations saved in RadioManager."));
         add(radio_ui::pick(L"歌曲信息", L"Song details"), Action::Song, radio_ui::pick(L"设置歌名、歌手和音质后缀的显示方式。", L"Choose how file names and artist names appear."));
         add(radio_ui::pick(L"字幕显示", L"Subtitles"), Action::Subtitles, radio_ui::pick(L"分别开关各类字幕，调整背景调度的显示效果。", L"Choose captions and adjust background dispatch."));
-        add(radio_ui::pick(L"更多设置", L"More settings"), Action::More, radio_ui::pick(L"修改电台名称、音频输出和隐藏电台，或恢复默认设置。", L"Change name, output, hidden station or reset."));
+        add(radio_ui::pick(L"更多设置", L"More settings"), Action::More, radio_ui::pick(L"修改电台名称和隐藏电台，或恢复默认设置。", L"Change name, hidden station or reset."));
         break;
     case Page::Local:
         add(radio_ui::pick(L"音乐目录", L"Music folder"), Action::Directory, radio_ui::pick(L"选择音乐所在的文件夹，选好后请手动扫描。", L"Choose a folder, then scan it."), v.folder.empty() ? radio_ui::pick(L"选择文件夹", L"Browse") : v.folder.native(), s.scanning);
@@ -146,7 +184,6 @@ std::vector<Entry> entries(const Snapshot& s) {
 #ifndef RADIO_PUBLIC_BUILD
         add(radio_ui::pick(L"原生音源诊断", L"Audio diagnostics"), Action::Probe, radio_ui::pick(L"记录原生混音日志，排查自电台无声或串台问题。", L"Log native audio to diagnose missing or mixed sound."), probeActive() ? radio_ui::pick(L"停止记录", L"Stop logging") : radio_ui::pick(L"开始记录", L"Start logging"));
 #endif
-        add(radio_ui::pick(L"音频输出", L"Audio output"), Action::Output, radio_ui::pick(L"原生混音跟随游戏电台音量，启用后须重启游戏。", L"Native uses game radio volume. Restart to enable."), v.nativeAudio ? radio_ui::pick(L"游戏原生（需重启）", L"Native (restart)") : radio_ui::pick(L"独立播放", L"Independent"));
         flag(radio_ui::pick(L"显示嗨土泥地俱乐部电台", L"Show Thrillbilly"), &Settings::unlockClub, radio_ui::pick(L"在轮盘中显示隐藏的原版电台，可与自电台共存。", L"Show the hidden station alongside Self Radio."));
         add(radio_ui::pick(L"重新载入全部配置", L"Reload all settings"), Action::Reload, radio_ui::pick(L"读取手动修改的配置文件，更新设置和快捷键。", L"Read settings and shortcuts from config.ini."), L"›", s.scanning);
         add(radio_ui::pick(L"恢复默认设置", L"Restore defaults"), Action::Defaults, radio_ui::pick(L"再次确认后恢复默认值，保留音乐目录和快捷键。", L"Confirm to reset. Folder and shortcuts are kept."), menu.reset ? radio_ui::pick(L"再次确认", L"Confirm") : L"›", s.scanning);
@@ -163,6 +200,12 @@ std::vector<Entry> entries(const Snapshot& s) {
         flag(radio_ui::pick(L"播客", L"Podcasts"), &Settings::podcast, radio_ui::pick(L"显示点播节目的当前对白。", L"Show the current line of on-demand episodes."), !v.subtitles);
         flag(radio_ui::pick(L"自电台歌词", L"Local lyrics"), &Settings::localLyrics, radio_ui::pick(L"读取歌曲同目录下的同名 LRC 歌词文件。", L"Use matching LRC files from your music folder."), !v.subtitles);
         flag(radio_ui::pick(L"警用无线电（实验）", L"Police radio (beta)"), &Settings::police, radio_ui::pick(L"显示调度、警员和空警通报，可能漏报或误判。", L"Show dispatch, officers and air units. May miss calls."), !v.subtitles);
+        add(radio_ui::pick(L"电台字幕大小", L"Radio subtitle size"), Action::RadioScale,
+            radio_ui::pick(L"调整电台名、歌名和歌词大小，以屏幕中线为界向下扩展。", L"Scale station, song and lyric text downward from the middle."),
+            L"‹  " + std::to_wstring(v.radioScale) + L"%  ›");
+        add(radio_ui::pick(L"警用字幕大小", L"Police subtitle size"), Action::PoliceScale,
+            radio_ui::pick(L"调整警用通报大小，以屏幕中线为界向上扩展。", L"Scale police captions upward from the middle."),
+            L"‹  " + std::to_wstring(v.policeScale) + L"%  ›");
         flag(radio_ui::pick(L"背景调度", L"Background calls"), &Settings::ambient, radio_ui::pick(L"在玩家通报上方单独显示最新一条其他警情。", L"Show the latest unrelated call above the pursuit."), !v.subtitles || !v.police);
         add(radio_ui::pick(L"背景调度不透明度", L"Background opacity"), Action::AmbientOpacity, radio_ui::pick(L"仅调节黑色底板，设为 0% 时仍保留白字。", L"Adjust the panel only. Text remains visible at 0%."), L"‹  " + std::to_wstring(v.ambientOpacity) + L"%  ›",
             !v.subtitles || !v.police || !v.ambient);
@@ -206,6 +249,12 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
     case Action::AmbientOpacity:
         v.ambientOpacity = std::clamp(v.ambientOpacity + direction * 5, 0, 100);
         break;
+    case Action::RadioScale:
+        v.radioScale = std::clamp(v.radioScale + direction * 5, 75, 200);
+        break;
+    case Action::PoliceScale:
+        v.policeScale = std::clamp(v.policeScale + direction * 5, 75, 200);
+        break;
     case Action::Random: v.random = !v.random; break;
     case Action::Quality: v.quality = static_cast<QualityMode>((static_cast<int>(v.quality) + direction + 3) % 3); break;
     case Action::Volume: v.volume = std::clamp(v.volume + direction * 5, 0, MAX_RADIO_VOLUME); break;
@@ -229,10 +278,6 @@ void activate(const Entry& item, const Snapshot& s, int direction) {
         else if (!v.folder.is_absolute()) message(radio_ui::pick(L"请先选择音乐目录", L"Choose a music folder first"));
         else beginScan(item.action == Action::Rebuild);
         return;
-    case Action::Output:
-        v.nativeAudio = !v.nativeAudio;
-        message(v.nativeAudio ? radio_ui::pick(L"原生混音已保存，请完整重启游戏", L"Restart the game for native audio") : radio_ui::pick(L"独立播放，请切到其他台再切回", L"Switch stations to use independent audio"));
-        break;
     case Action::Probe:
 #ifndef RADIO_PUBLIC_BUILD
         toggleProbe();
@@ -340,11 +385,21 @@ void navigate(WORD combo, const Snapshot& s) {
         else if (command!=StationCommand::None) changeStationVolume(*item.station,s.options.volume,command);
         return;
     }
+    if (item.action == Action::RadioScale || item.action == Action::PoliceScale) {
+        if (key == 'X' || key == VK_GAMEPAD_X) {
+            auto v = s.options;
+            if (item.action == Action::RadioScale) v.radioScale = 100;
+            else v.policeScale = 100;
+            if (v != s.options) applySettings(v);
+            return;
+        }
+    }
     if (key == VK_RETURN || key == VK_GAMEPAD_A) { activate(item,s,1); return; }
     const bool left = key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT;
     if (!left && key != VK_RIGHT && key != VK_GAMEPAD_DPAD_RIGHT) return;
     if (item.action == Action::Language || item.action == Action::Channel || item.action == Action::Source || item.action == Action::Toggle || item.action == Action::Volume ||
-        item.action == Action::Random || item.action == Action::Quality || item.action == Action::AmbientOpacity || item.action == Action::Output)
+        item.action == Action::Random || item.action == Action::Quality || item.action == Action::AmbientOpacity ||
+        item.action == Action::RadioScale || item.action == Action::PoliceScale)
         activate(item, s, left ? -1 : 1);
 }
 
@@ -362,12 +417,13 @@ bool menuKeyPressed(WORD combo) {
 }
 
 WORD volumeKey(WORD input,const XINPUT_STATE& pad,ULONGLONG now) {
-    // 同一按键只处理一次。切换光标后必须松开左右键，避免误调相邻电台。
+    // 同一按键只处理一次。切换光标后必须松开左右键，避免误调相邻项目。
+    const bool adjustable = menu.volumeSelected || menu.scaleSelected;
     const bool fromPad=LOBYTE(input)==VK_GAMEPAD_X;
     const bool reset=menu.resetVolume.poll((pad.Gamepad.wButtons&XINPUT_GAMEPAD_X)!=0,fromPad,now);
-    if (menu.volumeSelected && fromPad && !reset) input=0;
-    if (menu.volumeSelected && reset && (!input || fromPad)) input=VK_GAMEPAD_X;
-    if (menu.volumeSelected) {
+    if (adjustable && fromPad && !reset) input=0;
+    if (adjustable && reset && (!input || fromPad)) input=VK_GAMEPAD_X;
+    if (adjustable) {
         const bool left=(GetAsyncKeyState(VK_LEFT)&0x8000) || (pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT);
         const bool right=(GetAsyncKeyState(VK_RIGHT)&0x8000) || (pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT);
         const int direction=static_cast<int>(right)-static_cast<int>(left);
@@ -392,6 +448,7 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
     menu.selected=std::min(menu.selected,list.size()-1);
     const auto action = list.at(menu.selected).action;
     menu.volumeSelected = action==Action::TuneStation;
+    menu.scaleSelected = action==Action::RadioScale || action==Action::PoliceScale;
     for (const auto& entry : list) rows.push_back(entry.row);
     std::wstring status = std::to_wstring(s.library->songs.size()) + radio_ui::pick(L" 首歌曲   ·   ", L" songs · ") +
         std::to_wstring(s.library->withLyrics) + radio_ui::pick(L" 首有歌词   ·   设置自动保存", L" with lyrics · Auto-save");
@@ -401,8 +458,6 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
         status = radio_ui::pick(L"扫描中   ", L"Scanning   ") + std::to_wstring(s.progress.done) + L" / " + std::to_wstring(s.progress.total);
     } else if (action == Action::Directory && !s.options.folder.empty())
         status = s.options.folder.native();
-    else if (action == Action::Output)
-        status = s.options.nativeAudio ? nativeAudioStatus() : radio_ui::pick(L"自电台使用独立音源，切换模式前请先换台", L"Switch away before changing audio output");
     else if (menu.page == Page::Broadcast) {
         const std::lock_guard lock(state.mutex);
         status=state.streamStatus.empty() ? radio_ui::pick(L"选中自电台后接入直播", L"Select Self Radio to start the stream") : state.streamStatus;
@@ -411,6 +466,7 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
     if (now < menu.expires) status = menu.info;
     drawSettings(game, titles()[static_cast<int>(menu.page)], rows, menu.selected, status,
         menu.volumeSelected ? radio_ui::pick(L"←→ 音量   Enter / A 收听   R / X 重置   Esc / B 返回",L"←→ Vol   Enter / A Tune   R / X Reset   Esc / B Back") :
+        menu.scaleSelected ? radio_ui::pick(L"←→ 调整 5%   X 还原   Esc / B 返回", L"←→ 5% Steps   X Reset   Esc / B Back") :
         menu.page==Page::Main ? radio_ui::pick(L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 关闭", L"↑↓ Move    ←→ Adjust    Enter / A Select    Esc / B Close") :
             radio_ui::pick(L"↑↓ 选择    ←→ 调整    Enter / A 确认    Esc / B 返回", L"↑↓ Move    ←→ Adjust    Enter / A Select    Esc / B Back"), progress);
 }
@@ -419,6 +475,11 @@ void render(HWND game, ULONGLONG now, const Snapshot& s) {
 
 // ViceHook 在脚本线程派发按键，操作放到下一帧执行，避免回调里访问文件。
 bool settingsOpen() { return menu.active || state.panelRunning; }
+
+void releaseSettingsInput() {
+    if (!inputOwner) return;
+    updateInputOwner(false);
+}
 
 bool captureSettingsKey(DWORD key, WORD modifiers) {
     if (!menu.active) return false;
@@ -449,7 +510,12 @@ void updateSettings(HWND game, ULONGLONG now) {
             }
         }
     }
-    if (game && (menu.active || now < blockUntil)) blockGameInput(3);
+    if (game && (menu.active || now < blockUntil)) {
+        blockGameInput(3);
+        // 部分层或旧版本不会拦截键盘，逐键再拦一次菜单期间可能用到的按键。
+        for (DWORD vk = 1; vk <= 0xFE; ++vk) blockGameKey(vk);
+    }
+    updateInputOwner(menu.active);
     if (!menu.active || state.panelRunning) return;
     if (!game) { menu.input = 0; menu.repeatDirection=0; return; }
     blockUntil = now + 150;

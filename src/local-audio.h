@@ -39,15 +39,4 @@ class AudioOutput;
 std::shared_ptr<AudioOutput> openOutput();
 IXAudio2SourceVoice* openPcmVoice(const std::shared_ptr<AudioOutput>& output,const WAVEFORMATEX& format);
 
-class AudioStream {
-public:
-    AudioStream(const Song& song, int offsetMs, int volume, std::shared_ptr<AudioOutput> output = {});
-    ~AudioStream();
-    // 返回已输出的实际进度，播完返回 -1。
-    int update(int volume);
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
-};
-
 }

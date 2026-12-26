@@ -51,8 +51,8 @@ bool readViewport(HWND gameWindow, Viewport& viewport) {
 
     // 只分配字幕所占的屏幕区域，坐标计算仍以完整游戏客户区为基准。
     const LONG left = bounds.right / 2;
-    const LONG top = bounds.bottom * 32 / 100;
-    const LONG bottom = bounds.bottom * 70 / 100;
+    const LONG top = bounds.bottom * 18 / 100;
+    const LONG bottom = bounds.bottom * 95 / 100;
     viewport = {origin.x, origin.y, bounds.right, bounds.bottom, left, top,
                 bounds.right - left, bottom - top};
     return true;

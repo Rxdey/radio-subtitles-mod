@@ -8,11 +8,12 @@
 namespace radio_subtitles::local {
 bool recentStationQuery();
 
-void pollRadioControls(std::uintptr_t game,bool allowed,bool tuned) {
+void pollRadioControls(std::uintptr_t game,bool allowed,bool active,bool playerTuned) {
     static RadioKeys keys;
     // 歌名可能只在轮盘展开时查询一次，锁定到本次轮盘关闭或离开自电台。
-    if (!allowed || !tuned || !radioWheelOpen(game)) { keys={}; return; }
-    if (!keys.active && !recentStationQuery()) return;
+    if (!allowed || !active || !radioWheelOpen(game)) { keys={}; return; }
+    // 车外续播和第三方收音机不一定触发原版歌名查询，不能依赖它来判断轮盘是否属于自电台。
+    if (!keys.active && playerTuned && !recentStationQuery()) return;
     XINPUT_STATE pad{};
     for (DWORD i=0;i<XUSER_MAX_COUNT;++i) if (XInputGetState(i,&pad)==ERROR_SUCCESS) break;
     const auto down=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};

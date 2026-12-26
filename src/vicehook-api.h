@@ -6,6 +6,7 @@
 // 使用 ViceHook 的公开 C ABI；这些声明只覆盖字幕插件用到的接口。
 extern "C" {
 __declspec(dllimport) void blockGameInput(std::uint32_t what);
+__declspec(dllimport) void blockGameKey(std::uint32_t vk);
 __declspec(dllimport) void drawRect(float x, float y, float width, float height, std::uint32_t color);
 __declspec(dllimport) void drawText(const char* text, float x, float y, float size, std::uint32_t color, int align);
 __declspec(dllimport) void scriptRegister(HMODULE module, void (*entry)());
