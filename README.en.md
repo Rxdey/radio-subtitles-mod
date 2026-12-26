@@ -81,7 +81,7 @@ Any filename works. The mod reads audio tags by default, falling back to the fil
 - Shuffle is on by default. Ordered playback follows file paths. **Keep time while away** advances the playlist while tuned away. Disable it to resume where you left off. Pauses and loading freeze the clock. Losing focus alone does not.
 - Volume ranges from 0% to 200%. Above 100% the mod boosts local and live audio with peak limiting.
 - Highlight any station in **Internet radio** and use left/right to adjust its volume in 5% steps without switching stations. Press R / X to restore the global volume or Enter / A to tune in. RadioManager also lets you preview and save per-station levels. Volume changes sync without reconnecting.
-- New installations use native mixing and the game radio volume. If the vehicle keeps playing after you exit, lyrics disappear but playback continues. To enable native mixing, tune away from Self Radio and VCRR, choose **More settings → Audio output → Native (restart)** and **restart the game fully**.
+- Native mixing and the game radio volume are always used. Legacy independent audio settings are ignored. If the vehicle keeps playing after you exit, lyrics disappear but playback continues.
 - Set **More settings → Station name** and press Enter. For an icon, place a square PNG at `mods/self-radio/logo.png` and restart. Use 256 or 512 pixels, up to 4096. Keep `default-logo.png` as a fallback.
 
 ## Configuration and shortcuts
@@ -100,7 +100,6 @@ Enabled=true
 Name=Self Radio
 Logo=logo.png
 UnlockThrillbilly=false
-AudioMode=native
 
 [Music]
 Folder=
@@ -147,7 +146,7 @@ Keep all three shortcuts. Each requires Ctrl, Alt or Shift plus a letter, digit,
 
 - **No menu** — Check ViceHook, the mod toggle and `mods/ViceHook.log` for `plugin radio-subtitles.asi loaded`.
 - **Station missing** — Enable Self Radio and scan your library or enable a stream. Tune away from VCRR before reopening the wheel.
-- **Silent or wrong audio** — Tune away, try **Independent** output and tune back in.
+- **Silent or wrong audio** — Make sure Self Radio is selected and not muted, tune to another station and back; if it persists, restart the game fully and check `mods/ViceHook.log`.
 - **Missing captions** — Install both updated TSV files. Some recordings have no match. For local lyrics, check the full filename and rescan.
 - **Blank icon** — Verify the PNG path and restart. Another mod or the visible VCRR station may occupy the same slot.
 
