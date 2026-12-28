@@ -22,6 +22,8 @@ public:
     ~MixerStream();
     int update(int volume);
     int positionMs() const noexcept;
+    // 仅在解绑并等待所有混音回调退出后调用。
+    void resetMixTick() noexcept;
     bool pull(unsigned tick, MixerBlock& output) noexcept;
 
 private:

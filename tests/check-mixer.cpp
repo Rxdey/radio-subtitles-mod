@@ -1,5 +1,6 @@
 #include "wave-fixture.h"
 #include "local-audio.h"
+#include "local-stream.h"
 #include "radio-bridge.h"
 #include <iostream>
 #include <fstream>
@@ -10,6 +11,20 @@ using namespace radio_subtitles::local;
 
 extern "C" {
 void (*__imp_logLine)(const char*) = +[](const char* line) { std::cerr << line << '\n'; };
+}
+
+namespace radio_subtitles::local {
+// 模拟驻留混音端，测试仍使用真实的 WAV 解码器和混音队列。
+FeedOwner testOwner;
+unsigned bindings{}, detachments{};
+void bindNativeStream(MixerStream* stream) {
+    ++bindings;
+    testOwner.change(0, stream, AudioFeed::pullLocal);
+}
+void unbindNativeStream(MixerStream* stream) {
+    ++detachments;
+    testOwner.change(0, stream, nullptr);
+}
 }
 
 namespace {
@@ -68,6 +83,47 @@ void checkReload() {
     check(!owner.source.pull(5, block), "Unbound source still active");
 }
 
+void checkPause() {
+    Song song;
+    song.file = makeWave(44100, 2);
+    LocalStream local;
+    MixerStream reference(song, 0);
+    MixerBlock actual{}, expected{};
+    int offset = 0;
+    unsigned frames = 0;
+    for (unsigned i = 0; i < 188; ++i) {
+        // 在半曲和最后一块之前暂停，恢复首帧刻意复用暂停前的混音编号。
+        const bool resume = i == 90 || i == 187;
+        if (resume) {
+            local.pause(offset);
+            local.pause(offset);
+            check(local.open() && !testOwner.source.pull(i, actual), "Pause retained an active feed");
+            check(offset == static_cast<int>(frames / 48), "Pause checkpoint included buffered frames");
+        }
+        // 首次启动后不给路径，若误重开文件会直接失败。
+        check(local.play(i ? Song{} : song, offset, 100) == static_cast<int>(frames / 48), "Resume position");
+        check(reference.update(100) >= 0 && reference.pull(i, expected), "Reference underrun");
+        const unsigned tick = resume ? i - 1 : i;
+        check(testOwner.source.pull(tick, actual) && actual.valid == expected.valid &&
+              actual.left == expected.left && actual.right == expected.right, "Pause lost or replayed PCM");
+        frames += actual.valid;
+        check(testOwner.source.pull(tick, actual) && actual.left == expected.left, "Duplicate output advanced");
+    }
+    check(frames == MIX_RATE && local.play(song, offset, 100) < 0, "Premature or delayed song end");
+    local.close(offset);
+    check(!local.open() && offset == 1000 && bindings == 3 && detachments == 3, "Unbalanced pause/resume");
+    {
+        LocalStream worker;
+        worker.play(song, 0, 100);
+    }
+    check(!testOwner.source.pull(1, actual) && detachments == 4, "Worker exit left a dangling feed");
+    local.play(song, 0, 100);
+    check(testOwner.source.pull(1, actual), "Restart after close");
+    local.pause(offset);
+    local.close(offset);
+    check(!local.open() && offset == 5 && detachments == 5, "Close while paused lost progress");
+}
+
 void checkStream(unsigned rate, unsigned channels) {
     Song song;
     song.file = makeWave(rate, channels);
@@ -102,6 +158,7 @@ int main() {
         MediaRuntime runtime;
         checkBoost();
         checkReload();
+        checkPause();
         for (unsigned input : {32000u, 44100u, 48000u, 96000u}) {
             checkStream(input, 1);
             checkStream(input, 2);

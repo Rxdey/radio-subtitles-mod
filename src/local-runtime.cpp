@@ -2,7 +2,7 @@
 #include "language.h"
 #include "local-audio.h"
 #include "broadcast-player.h"
-#include "native-mixer.h"
+#include "local-stream.h"
 #include "settings-hud.h"
 #include "hotkeys.h"
 #include "vicehook-api.h"
@@ -64,41 +64,51 @@ DWORD WINAPI scanThread(void* module) {
 struct Input {
     Settings options;
     std::shared_ptr<const Library> library;
-    bool tuned = false;
-    bool paused = true;
+    bool decode = false;
+    PlaybackPause pause = PlaybackPause::Loading;
     int step = 0;
     std::shared_ptr<const net::Catalog> catalog;
 };
 
 Input takeInput() {
     const std::lock_guard lock(state.mutex);
-    Input input{state.settings, state.library, state.playing, state.paused, state.skip, state.catalog};
+    Input input{state.settings, state.library, state.playing, state.pause, state.skip, state.catalog};
     if (input.options.online) input.step=0;
     else state.skip = 0;
     return input;
 }
 
+// 工作线程重启时只复用曲库和歌单，不跨线程保存解码器或直播连接。
+struct Schedule {
+    std::shared_ptr<const Library> library;
+    Playlist order;
+    bool random = true;
+};
+
 class Player {
 public:
-    ~Player() { close(); }
+    explicit Player(Schedule& schedule) : schedule_(schedule) {}
+    ~Player() { stream_.close(schedule_.order.offsetMs); }
 
     Playback tick(const Input& input, ULONGLONG now) {
         const auto& options = input.options;
         const auto& library = *input.library;
-        const auto elapsed = now >= last_ && now - last_ <= STALL_MS ? now - last_ : 0;
-        last_ = now;
-        if (library_ != input.library || random_ != options.random) {
+        const bool paused = input.pause != PlaybackPause::None;
+        const auto elapsed = last_ && now >= last_ && now - last_ <= STALL_MS ? now - last_ : 0;
+        last_ = paused ? 0 : now;
+        auto& order = schedule_.order;
+        if (schedule_.library != input.library || schedule_.random != options.random) {
             close();
-            library_ = input.library;
-            random_ = options.random;
-            order_.reset(library, random_);
+            order.reset(library, options.random);
+            schedule_.library = input.library;
+            schedule_.random = options.random;
             failed_ = 0;
         }
         if (options.enabled && options.online) {
-            if (mixer_) close();
-            if (options.clock && !input.paused && !library.songs.empty() && library.root==options.folder)
-                order_.advance(library,elapsed);
-            if (!input.tuned || input.paused) { broadcast_.stop(); return {}; }
+            if (stream_.open()) close();
+            if (options.clock && !paused && !library.songs.empty() && library.root==options.folder)
+                order.advance(library,elapsed);
+            if (!input.decode || paused) { broadcast_.stop(); return {}; }
             return broadcast_.tick(input.catalog,options,now);
         }
         broadcast_.stop();
@@ -106,44 +116,45 @@ public:
             close();
             return {};
         }
-        if (input.step && input.tuned) {
-            close();
-            order_.step(input.step);
-            failed_ = 0;
-        }
-        if (!input.tuned || input.paused) {
-            close();
-            if (!input.tuned) failed_ = 0;
-            // 切台后只推进虚拟时钟，实际暂停和读档时冻结。
-            if (!input.paused && options.clock) order_.advance(library, elapsed);
+        // 暂停会让轮盘暂时撤销解码请求，不能据此认定切台或丢弃缓冲区。
+        if (paused) {
+            if (input.pause == PlaybackPause::Loading) close();
+            else stream_.pause(order.offsetMs);
             return {};
         }
+        if (!input.decode) {
+            close();
+            failed_ = 0;
+            if (options.clock) order.advance(library, elapsed);
+            return {};
+        }
+        if (input.step) {
+            close();
+            order.step(input.step);
+            failed_ = 0;
+        }
         if (failed_ >= library.songs.size()) return {};
-        const auto& song = library.songs[order_.current()];
+        const auto& song = library.songs[order.current()];
         try {
-            if (!mixer_) {
-                if (!fs::is_directory(library.root)) {
-                    failed_ = library.songs.size();
-                    logError("Music directory offline", library.root);
-                    notify(radio_ui::pick(L"自电台目录不可用，请检查路径", L"Music folder unavailable. Check the path."));
-                    return {};
-                }
-                mixer_ = std::make_unique<MixerStream>(song, order_.offsetMs);
-                mixer_->update(options.volume);
-                bindNativeStream(mixer_.get());
-#ifndef RADIO_PUBLIC_BUILD
-                logError("Playing at " + std::to_string(order_.offsetMs) + " ms", song.file);
-#endif
+            const bool opening = !stream_.open();
+            if (opening && !fs::is_directory(library.root)) {
+                failed_ = library.songs.size();
+                logError("Music directory offline", library.root);
+                notify(radio_ui::pick(L"自电台目录不可用，请检查路径", L"Music folder unavailable. Check the path."));
+                return {};
             }
-            const int position = mixer_->update(options.volume);
+            const int position = stream_.play(song, order.offsetMs, options.volume);
+#ifndef RADIO_PUBLIC_BUILD
+            if (opening) logError("Playing at " + std::to_string(order.offsetMs) + " ms", song.file);
+#endif
             if (position < 0) {
                 close();
-                order_.step(1);
+                order.step(1);
                 failed_ = 0;
                 return {};
             }
-            if (position > order_.offsetMs) failed_ = 0;
-            order_.offsetMs = position;
+            if (position > order.offsetMs) failed_ = 0;
+            order.offsetMs = position;
             if (!track_ || labels_.useFilename != options.useFilename ||
                 labels_.replaceUnderscore != options.replaceUnderscore || labels_.quality != options.quality ||
                 labels_.localLyrics != options.localLyrics || labels_.subtitles != options.subtitles ||
@@ -169,7 +180,7 @@ public:
         } catch (const std::exception& error) {
             logError(error.what(), song.file);
             close();
-            order_.step(1);
+            order.step(1);
             if (++failed_ >= library.songs.size()) notify(radio_ui::pick(L"没有可播放的音乐，请检查文件后重新扫描", L"No playable tracks. Check files and rescan."));
             return {};
         }
@@ -177,57 +188,44 @@ public:
 
 private:
     void close() {
-        if (mixer_) {
-            // 等正在使用旧曲目的混音回调退出，再释放解码器。
-            unbindNativeStream(mixer_.get());
-            // 解绑后再取最后一次实际消费的位置，不能把已解码但尚未播放的帧算进去。
-            order_.offsetMs = mixer_->positionMs();
+        if (stream_.open()) {
+            auto& order = schedule_.order;
+            stream_.close(order.offsetMs);
 #ifndef RADIO_PUBLIC_BUILD
-            logError("Native checkpoint track=" + std::to_string(order_.current()) +
-                     " offsetMs=" + std::to_string(order_.offsetMs));
+            logError("Native checkpoint track=" + std::to_string(order.current()) +
+                     " offsetMs=" + std::to_string(order.offsetMs));
 #endif
-            mixer_.reset();
         }
         track_.reset();
     }
 
-    std::shared_ptr<const Library> library_;
+    Schedule& schedule_;
     std::shared_ptr<const SubtitleTrack> track_;
-    std::unique_ptr<MixerStream> mixer_;
-    Playlist order_;
+    LocalStream stream_;
     BroadcastPlayer broadcast_;
     Settings labels_;
     ULONGLONG last_ = 0;
     std::size_t failed_ = 0;
-    bool random_ = true;
 };
 
 void runPlayer() {
+    static Schedule schedule;
     MediaRuntime media;
-    // 暂停时间较长时允许工作线程退出，保留当前歌单和曲目进度。
-    static std::unique_ptr<Player> suspended;
-    auto active = std::move(suspended);
-    if (!active) active = std::make_unique<Player>();
-    auto& player = *active;
+    // 栈上播放器先于 MediaRuntime 析构，正常退出和异常展开都在原线程释放音频资源。
+    Player player(schedule);
     for (;;) {
         const auto now = GetTickCount64();
         const auto heartbeat = state.heartbeat.load();
         const auto age = now > heartbeat ? now - heartbeat : 0;
-        if (age > IDLE_MS) {
-            auto paused = takeInput();
-            paused.paused = true;
-            player.tick(paused, now);
-            suspended = std::move(active);
-            break;
-        }
+        if (age > IDLE_MS) break;
         auto input = takeInput();
-        if (age > STALL_MS) input.paused = true;
+        if (age > STALL_MS && input.pause == PlaybackPause::None) input.pause = PlaybackPause::Menu;
         auto playback = player.tick(input, now);
         {
             const std::lock_guard lock(state.mutex);
             state.playback = std::move(playback);
         }
-        Sleep(input.tuned && !input.paused ? 12 : 50);
+        Sleep(input.decode && input.pause == PlaybackPause::None ? 12 : 50);
     }
 }
 
@@ -310,13 +308,13 @@ void startLocalRadio(const fs::path& dir) {
     logError("Settings ready, cached songs=" + std::to_string(state.library->songs.size()));
 }
 
-void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
+void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, PlaybackPause pause) {
     state.heartbeat = now;
     int channelStep = 0;
     std::wstring toast;
     {
         const std::lock_guard lock(state.mutex);
-        state.paused = paused;
+        state.pause = pause;
         state.playing = wheel.decode;
         state.tuned = wheel.active;
         if (state.settings.online) channelStep = std::exchange(state.skip,0);
@@ -324,7 +322,7 @@ void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused) {
             (state.settings.online ? wheel.decode : !state.library->songs.empty())) {
             state.audioRunning = startWorker(audioThread);
         }
-        if (!paused) toast.swap(state.toast);
+        if (pause == PlaybackPause::None) toast.swap(state.toast);
     }
     if (channelStep && wheel.active) {
         try { stepStation(channelStep); }

@@ -234,8 +234,8 @@ void runSubtitles() {
             nextLocal=0;
         }
         const char* reason = radio_subtitles::subtitleBlockReason(gameBase);
-        local::observeWheelScene(now, reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW,
-                                reason == nullptr);
+        const bool loading = reason && std::string_view(reason) == radio_subtitles::LOADING_VIEW;
+        local::observeWheelScene(now, loading, reason == nullptr);
         if (now >= nextLocal) {
             nextLocal = now + READ_INTERVAL_MS;
             bool available = false;
@@ -263,7 +263,9 @@ void runSubtitles() {
             const auto wheel = local::updateWheel(gameBase, available, options, local::currentPlayback(), paused);
             wheelPlaying = wheel.tuned;
             wheelActive = wheel.active;
-            local::updateLocalRadio(now, wheel, paused);
+            const auto pause = loading ? local::PlaybackPause::Loading :
+                paused ? local::PlaybackPause::Menu : local::PlaybackPause::None;
+            local::updateLocalRadio(now, wheel, pause);
             // 等待前台游戏画面稳定，避免提示在加载画面或菜单中消失。
             if (announcePending) {
                 if (reason || paused || !gameWindow || gameWindow != GetForegroundWindow() || IsIconic(gameWindow))

@@ -107,6 +107,11 @@ int MixerStream::positionMs() const noexcept {
     return impl_->origin + static_cast<int>(impl_->played.load() * 1000 / MIX_RATE);
 }
 
+void MixerStream::resetMixTick() noexcept {
+    // 暂停前后游戏可能复用同一帧编号，恢复时应消费下一块而非重放上一块。
+    impl_->haveTick = false;
+}
+
 bool MixerStream::pull(unsigned tick, MixerBlock& output) noexcept {
     auto& s = *impl_;
     // 同一混音周期可能同时请求车载、耳机等多个输出。只前进一次，禁止音频线程等待。

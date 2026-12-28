@@ -15,6 +15,9 @@ struct Playback {
     std::string stationName{};
 };
 
+// 菜单暂停保留本地解码器，读档和场景过渡只保留歌单进度。
+enum class PlaybackPause { None, Menu, Loading };
+
 struct Runtime {
     fs::path dir;
     std::mutex mutex;
@@ -31,7 +34,7 @@ struct Runtime {
     bool rebuild = false;
     bool playing = false;
     bool tuned = false;
-    bool paused = true;
+    PlaybackPause pause = PlaybackPause::Loading;
     bool audioRunning = false;
     bool audioFailed = false;
     std::atomic<bool> panelRunning{false};
@@ -47,7 +50,7 @@ extern Runtime state;
 void startLocalRadio(const fs::path& dir);
 // tuned 仅表示玩家自己的电台选中自电台（用于字幕）；active 表示任一收音机正在播放自电台（用于切台控制）。
 struct WheelPlayback { bool tuned; bool decode; bool active; };
-void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, bool paused);
+void updateLocalRadio(ULONGLONG now, WheelPlayback wheel, PlaybackPause pause);
 bool onLocalKey(DWORD key, bool alt);
 Settings currentSettings();
 Playback currentPlayback();
