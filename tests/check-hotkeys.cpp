@@ -1,4 +1,5 @@
 #include "hotkeys.h"
+#include "settings-input.h"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -6,6 +7,16 @@
 using namespace radio_subtitles::local;
 
 namespace {
+
+// 普通导航不占用驾驶、菜单快捷键及其他页面的重置键。
+constexpr SettingsKeys NAVIGATION{}, STATION{false, true, false}, SCALE{false, false, true}, NAMING{true, false, false};
+static_assert(NAVIGATION.uses(VK_LEFT) && NAVIGATION.uses(VK_DOWN) && NAVIGATION.uses(VK_RETURN) &&
+              NAVIGATION.uses(VK_BACK) && NAVIGATION.uses(VK_ESCAPE));
+static_assert(!NAVIGATION.uses('W') && !NAVIGATION.uses('7') && !NAVIGATION.uses(VK_CONTROL) &&
+              !NAVIGATION.uses(VK_MENU) && !NAVIGATION.uses('R') && !NAVIGATION.uses('X'));
+static_assert(STATION.uses('R') && !STATION.uses('X') && SCALE.uses('X') && !SCALE.uses('R'));
+static_assert(NAMING.uses('W') && NAMING.uses('V') && NAMING.uses(VK_SPACE) && NAMING.uses(VK_OEM_MINUS) &&
+              !NAMING.uses(VK_LEFT) && !NAMING.uses(VK_F2) && !NAMING.uses(VK_LBUTTON));
 
 void expect(bool pass, const char* message) {
     if (!pass) throw std::runtime_error(message);
