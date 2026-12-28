@@ -1,6 +1,7 @@
 #pragma once
 
-#include "vicehook-api.h"
+#include <Windows.h>
+#include <cstdint>
 
 namespace radio_subtitles::local {
 
@@ -23,27 +24,16 @@ struct SettingsKeys {
     }
 };
 
-// 部分启动器仍会把菜单方向键映射到车载电台，按帧禁用对应的游戏动作。
-inline void blockMenuRadioActions() {
-    constexpr std::uint64_t DISABLE_CONTROL_ACTION = 0xF863094301664992;
-    constexpr std::uint32_t RADIO_CONTROLS[]{
-        0x22E0F7E7, 0x9785CE13, // 下一台、上一台
-        0xF7FA2DDC, 0x0A94C4FF, // 下一首、上一首
-        0xCD5E4FF4              // 电台开关
-    };
-    static const bool supported = [] {
-        if (getGameVersion() == 1794606036 && nativeExists(DISABLE_CONTROL_ACTION)) return true;
-        logLine("[SelfRadio] Menu radio control blocking unavailable");
-        return false;
-    }();
-    if (!supported) return;
-    for (const auto control : RADIO_CONTROLS) {
-        nativeInit(DISABLE_CONTROL_ACTION);
-        nativePush64(0);
-        nativePush64(control);
-        nativePush64(1);
-        nativeCall();
+// 自定义开关快捷键可能与当前菜单按键重合，只放行完整的组合键。
+struct MenuFilter {
+    SettingsKeys keys{};
+    bool active{};
+    WORD shortcut{};
+    WORD reserved{};
+
+    constexpr bool captures(int key, WORD modifiers) const {
+        return active && keys.uses(key) && (key | modifiers) != shortcut;
     }
-}
+};
 
 }

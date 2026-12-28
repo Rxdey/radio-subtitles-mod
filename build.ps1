@@ -302,7 +302,7 @@ Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/mi
 $hookDir = Join-Path $buildDir 'minhook-1.3.4'
 Expand-Archive -LiteralPath (Join-Path $depsDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force
 Copy-Item -LiteralPath "$hookDir/LICENSE.txt" -Destination "$buildDir/radio-subtitles-licenses.txt" -Force
-$localSources = @('station-volumes','network-catalog','network-decoder','network-http','network-title','network-hls','network-stream','broadcast-player','radio-controls','self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
+$localSources = @('station-volumes','network-catalog','network-decoder','network-http','network-title','network-hls','network-stream','broadcast-player','radio-controls','self-radio', 'radio-settings', 'local-audio', 'mixer-stream', 'native-frame', 'native-mixer', 'local-lyrics', 'music-library', 'local-runtime', 'settings-panel', 'menu-input', 'menu-actions', 'hotkeys', 'settings-hud', 'music-folder', 'radio-probe', 'station-wheel', 'station-labels', 'radio-logo', 'wheel-logo') |
     ForEach-Object { Join-Path $sourceDir "$_.cpp" }
 $localLibs = @('user32.lib','gdi32.lib','comctl32.lib','shell32.lib','ole32.lib','propsys.lib','uuid.lib',
     'winsqlite3.lib','mfplat.lib','mfreadwrite.lib','mfuuid.lib','mf.lib','xaudio2.lib','psapi.lib','windowscodecs.lib','d2d1.lib','dwrite.lib')
@@ -352,6 +352,10 @@ try {
         if ($LASTEXITCODE) { throw 'Hotkey verification build failed.' }
         & .\check-hotkeys.exe
         if ($LASTEXITCODE) { throw 'Hotkey verification failed.' }
+        & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-menu-input.cpp" menu-input.obj user32.lib comctl32.lib psapi.lib /Fe:check-menu-input.exe
+        if ($LASTEXITCODE) { throw 'Menu input verification build failed.' }
+        & .\check-menu-input.exe
+        if ($LASTEXITCODE) { throw 'Menu input verification failed.' }
         & cl.exe @common "/I$sourceDir" "$PSScriptRoot\tests\check-layout.cpp" subtitle-overlay.obj dwrite.lib user32.lib /Fe:check-layout.exe
         if ($LASTEXITCODE) { throw 'Subtitle layout verification build failed.' }
         & .\check-layout.exe

@@ -1,5 +1,5 @@
 #include "settings-hud.h"
-#include "settings-input.h"
+#include "menu-input.h"
 #include "language.h"
 #include "hotkeys.h"
 #include "radio-controls.h"
@@ -44,35 +44,17 @@ struct Menu {
 };
 
 Menu menu;
-std::uint32_t inputOwner{};
+int inputOwner{};
 
 SettingsKeys menuKeys() {
     return {menu.naming, menu.volumeSelected, menu.scaleSelected};
 }
 
-// ViceHook 屏蔽的按键在 GetAsyncKeyState 中也会显示为松开。
-bool menuKeyDown(int key) {
-    using KeyDown = BOOL (WINAPI*)(int);
-    static const auto readKey = reinterpret_cast<KeyDown>(
-        GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "keyIsDown"));
-    return readKey ? readKey(key) != FALSE : (GetAsyncKeyState(key) & 0x8000) != 0;
-}
-
-// 只在方向键操作期间禁用电台动作，避免影响其他键位绑定。
-bool navigatingWithArrows(WORD input, WORD buttons) {
-    const auto key = LOBYTE(input);
-    constexpr WORD DPAD = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
-                          XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT;
-    if ((buttons & DPAD) || (key >= VK_LEFT && key <= VK_DOWN) ||
-        (key >= VK_GAMEPAD_DPAD_UP && key <= VK_GAMEPAD_DPAD_RIGHT)) return true;
-    return menuKeyDown(VK_LEFT) || menuKeyDown(VK_RIGHT) || menuKeyDown(VK_UP) || menuKeyDown(VK_DOWN);
-}
-
 struct InputOwnerApi {
-    using Push = std::uint32_t (WINAPI*)(HMODULE, const char*, std::uint32_t);
-    using Pop = void (WINAPI*)(std::uint32_t);
+    using Push = int (WINAPI*)(HMODULE, const char*, std::uint32_t);
+    using Check = BOOL (WINAPI*)(int);
     Push push{};
-    Pop pop{};
+    Check pop{}, top{};
 };
 const InputOwnerApi& inputOwnerApi() {
     static const auto api = [] {
@@ -80,12 +62,18 @@ const InputOwnerApi& inputOwnerApi() {
         const auto module = GetModuleHandleW(L"ViceHook.dll");
         if (module) {
             result.push = reinterpret_cast<InputOwnerApi::Push>(GetProcAddress(module, "inputOwnerPush"));
-            result.pop = reinterpret_cast<InputOwnerApi::Pop>(GetProcAddress(module, "inputOwnerPop"));
+            result.pop = reinterpret_cast<InputOwnerApi::Check>(GetProcAddress(module, "inputOwnerPop"));
+            result.top = reinterpret_cast<InputOwnerApi::Check>(GetProcAddress(module, "inputOwnerIsTop"));
             if (!result.push || !result.pop) result = {};
         }
         return result;
     }();
     return api;
+}
+
+bool isInputOwner() {
+    const auto& api = inputOwnerApi();
+    return !inputOwner || !api.top || api.top(inputOwner);
 }
 
 void updateInputOwner(bool active) {
@@ -96,9 +84,12 @@ void updateInputOwner(bool active) {
                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                 reinterpret_cast<LPCWSTR>(&settingsOpen), &self)) {
             inputOwner = api.push(self, "RadioSubtitles menu", BLOCK_PAD_NAV);
+            if (!inputOwner) logLine("[SelfRadio] Cannot claim menu input");
+        } else {
+            logLine("[SelfRadio] Cannot find menu module");
         }
     } else if (!active && inputOwner && api.pop) {
-        api.pop(inputOwner);
+        if (!api.pop(inputOwner)) logLine("[SelfRadio] Menu input owner already released");
         inputOwner = 0;
     }
 }
@@ -516,11 +507,14 @@ bool captureSettingsKey(DWORD key, WORD modifiers) {
 
 void updateSettings(HWND game, ULONGLONG now) {
     pollStationVolumes(now);
+    WORD shortcut{};
+    const bool ownsInput = isInputOwner();
     {
         const std::lock_guard lock(state.mutex);
         static ULONGLONG lastToggle{};
-        const bool pressed = menuKeyPressed(state.settings.keys[0]);
-        const bool toggle = state.togglePanel || menu.input == 0xffff || pressed;
+        shortcut = state.settings.keys[0] & 0x7ff;
+        const bool pressed = menuKeyPressed(shortcut);
+        const bool toggle = ownsInput && (state.togglePanel || menu.input == 0xffff || pressed);
         state.togglePanel = false;
         if (toggle) {
             menu.input = 0;
@@ -533,8 +527,11 @@ void updateSettings(HWND game, ULONGLONG now) {
             }
         }
     }
-    if (!game || !menu.active || state.panelRunning) {
-        updateInputOwner(false);
+    const bool active = game && menu.active && !state.panelRunning;
+    updateInputOwner(active);
+    if (!active || !ownsInput) {
+        updateMenuWindow(nullptr, {});
+        resetMenuActions();
         menu.input = 0;
         menu.repeatDirection = 0;
         return;
@@ -553,6 +550,8 @@ void updateSettings(HWND game, ULONGLONG now) {
     if (menu.back.poll(down,forwarded,now)) input=VK_GAMEPAD_B;
     else if (forwarded) input=0;
     menu.input = 0;
+    // 返回操作有可能在本帧关闭菜单，需在导航前处理游戏动作。
+    protectMenuActions(menuKeys(), input, pad.Gamepad.wButtons, now);
     input=volumeKey(input,pad,now);
     try {
         if (input) navigate(input, snapshot());
@@ -562,14 +561,19 @@ void updateSettings(HWND game, ULONGLONG now) {
         message(radio_ui::pick(L"操作失败，请查看 ViceHook.log", L"Operation failed. See ViceHook.log"));
     }
     // 导航后再决定下一帧的拦截范围，关闭或弹出目录选择器时立即归还输入。
-    const bool active = menu.active && !state.panelRunning;
-    updateInputOwner(active);
-    if (!active) return;
+    if (!menu.active || state.panelRunning) {
+        updateMenuWindow(nullptr, {});
+        resetMenuActions();
+        updateInputOwner(false);
+        return;
+    }
     blockGameInput(BLOCK_PAD_NAV);
-    const auto keys = menuKeys();
+    const MenuFilter filter{menuKeys(), true, shortcut};
+    updateMenuWindow(game, filter);
+    const WORD modifiers = (menuKeyDown(VK_SHIFT) ? 0x100 : 0) |
+        (menuKeyDown(VK_CONTROL) ? 0x200 : 0) | (menuKeyDown(VK_MENU) ? 0x400 : 0);
     for (int vk = VK_BACK; vk <= VK_OEM_102; ++vk)
-        if (keys.uses(vk)) blockGameKey(vk);
-    if (!keys.naming && navigatingWithArrows(input, pad.Gamepad.wButtons)) blockMenuRadioActions();
+        if (filter.captures(vk, modifiers)) blockGameKey(vk);
 }
 
 }
