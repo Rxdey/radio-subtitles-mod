@@ -382,8 +382,8 @@ WheelPlayback updateWheel(std::uintptr_t game, bool enabled, const Settings& set
     }
     static auto previous = WheelResult::Disabled;
     if (result != previous) {
-        constexpr const char* NOTES[] = {"waiting", "incompatible", "available", "selected (silent)", "playing", "disabled", "switch away first", "shared sound rejected", "exterior vehicle"};
-        logError(std::string("Wheel status: ") + NOTES[static_cast<int>(result)]);
+        if (result == WheelResult::Incompatible) logError("Wheel status: incompatible");
+        if (result == WheelResult::Shared) logError("Wheel status: shared sound rejected");
         previous = result;
     }
     // 字幕只跟随玩家自己的电台；公寓等第三方收音机只负责播放和显示曲名。

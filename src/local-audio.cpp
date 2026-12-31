@@ -10,11 +10,17 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <stdexcept>
 
 #define STB_VORBIS_HEADER_ONLY
 #include "stb_vorbis.c"
+
+#pragma warning(push, 0)
+#define DR_FLAC_IMPLEMENTATION
+#include "dr_flac.h"
+#define DR_MP3_IMPLEMENTATION
+#include "dr_mp3.h"
+#pragma warning(pop)
 
 namespace radio_subtitles::local {
 namespace {
@@ -51,6 +57,49 @@ std::wstring getTag(IPropertyStore* store, REFPROPERTYKEY key) {
 
 bool isOgg(const fs::path& path) {
     return !_wcsicmp(path.extension().c_str(), L".ogg");
+}
+
+bool isFlac(const fs::path& path) {
+    return !_wcsicmp(path.extension().c_str(), L".flac");
+}
+
+bool isMp3(const fs::path& path) {
+    return !_wcsicmp(path.extension().c_str(), L".mp3");
+}
+
+struct Mp3Stream {
+    drmp3 decoder{};
+    std::vector<drmp3_seek_point> points;
+
+    explicit Mp3Stream(const fs::path& path) {
+        if (!drmp3_init_file_w(&decoder, path.c_str(), nullptr))
+            throw std::runtime_error("Cannot open MP3 stream");
+    }
+    Mp3Stream(const Mp3Stream&) = delete;
+    Mp3Stream& operator=(const Mp3Stream&) = delete;
+    ~Mp3Stream() { drmp3_uninit(&decoder); }
+
+    void seek(int offsetMs) {
+        if (!offsetMs) return;
+        // 仅续播时建立定位表。解码器借用表内存，直到同一工作线程销毁它。
+        drmp3_uint32 count = 128;
+        points.resize(count);
+        if (!drmp3_calculate_seek_points(&decoder, &count, points.data()) ||
+            !drmp3_bind_seek_table(&decoder, count, points.data()))
+            throw std::runtime_error("Cannot index MP3 stream");
+        if (!drmp3_seek_to_pcm_frame(&decoder, UINT64(offsetMs) * decoder.sampleRate / 1000))
+            throw std::runtime_error("MP3 seek failed at " + std::to_string(offsetMs) + " ms");
+    }
+};
+
+using Flac = std::unique_ptr<drflac, decltype(&drflac_close)>;
+
+Flac openFlac(const fs::path& path) {
+    Flac stream(drflac_open_file_w(path.c_str(), nullptr), drflac_close);
+    if (!stream) throw std::runtime_error("Cannot open FLAC stream");
+    if (!stream->sampleRate || stream->sampleRate > 384000 || !stream->channels || stream->channels > 2)
+        throw std::runtime_error("Unsupported FLAC sample rate or channel count");
+    return stream;
 }
 
 using Vorbis = std::unique_ptr<stb_vorbis, decltype(&stb_vorbis_close)>;
@@ -90,7 +139,17 @@ MediaRuntime::~MediaRuntime() {
 
 int audioDuration(const fs::path& file) {
     double duration = 0;
-    if (isOgg(file)) {
+    if (isMp3(file)) {
+        Mp3Stream stream(file);
+        const auto frames = drmp3_get_pcm_frame_count(&stream.decoder);
+        duration = 1000.0 * frames / stream.decoder.sampleRate;
+    } else if (isFlac(file)) {
+        auto stream = openFlac(file);
+        // STREAMINFO 可省略总帧数，仅此时在扫描线程顺序统计。
+        auto frames = stream->totalPCMFrameCount;
+        if (!frames) frames = drflac_read_pcm_frames_s16(stream.get(), UINT64_MAX, nullptr);
+        duration = 1000.0 * frames / stream->sampleRate;
+    } else if (isOgg(file)) {
         auto ogg = openVorbis(file);
         duration = 1000.0 * stb_vorbis_stream_length_in_seconds(ogg.get());
     } else {
@@ -101,19 +160,6 @@ int audioDuration(const fs::path& file) {
         require(reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &value),
             "Missing duration");
         if (value.vt == VT_UI8) duration = static_cast<double>(value.uhVal.QuadPart) / 10000.0;
-    }
-    // Media Foundation 在部分系统上把 FLAC 时长截断到整秒，优先使用 STREAMINFO 采样数。
-    if (!_wcsicmp(file.extension().c_str(), L".flac")) {
-        std::array<BYTE, 26> header{};
-        std::ifstream input(file, std::ios::binary);
-        if (input.read(reinterpret_cast<char*>(header.data()), header.size()) &&
-            std::memcmp(header.data(), "fLaC", 4) == 0 && (header[4] & 127) == 0) {
-            UINT64 packed = 0;
-            for (int i = 18; i < 26; ++i) packed = (packed << 8) | header[i];
-            const auto samples = packed & 0xFFFFFFFFFULL;
-            const auto rate = packed >> 44;
-            if (samples && rate) duration = static_cast<double>(samples * 1000 / rate);
-        }
     }
     if (!(duration >= 1 && duration < INT_MAX)) throw std::runtime_error("Unsupported duration");
     return static_cast<int>(duration);
@@ -161,24 +207,44 @@ IXAudio2SourceVoice* openPcmVoice(const std::shared_ptr<AudioOutput>& output,con
     return voice;
 }
 
+enum class Packet { Data, Seeking, Empty, End };
+
 struct SongDecoder {
     ComPtr<IMFSourceReader> reader;
     Vorbis ogg{nullptr, stb_vorbis_close};
+    Flac flac{nullptr, drflac_close};
+    std::unique_ptr<Mp3Stream> mp3;
     WAVEFORMATEX format{};
     int origin = 0;
     bool ended = false;
     bool seeking = false;
+    LONGLONG lastSkipped = LLONG_MIN;
+
+    void setPcmFormat(unsigned rate, WORD channels) {
+        format.wFormatTag = WAVE_FORMAT_PCM;
+        format.nChannels = channels;
+        format.nSamplesPerSec = rate;
+        format.wBitsPerSample = 16;
+        format.nBlockAlign = static_cast<WORD>(channels * sizeof(short));
+        format.nAvgBytesPerSec = rate * format.nBlockAlign;
+    }
+
     void prepare(const Song& song, int offset) {
         origin = offset;
-        if (isOgg(song.file)) {
+        if (isMp3(song.file)) {
+            mp3 = std::make_unique<Mp3Stream>(song.file);
+            mp3->seek(offset);
+            setPcmFormat(mp3->decoder.sampleRate, static_cast<WORD>(mp3->decoder.channels));
+        } else if (isFlac(song.file)) {
+            flac = openFlac(song.file);
+            const auto frame = UINT64(offset) * flac->sampleRate / 1000;
+            if (offset && !drflac_seek_to_pcm_frame(flac.get(), frame))
+                throw std::runtime_error("FLAC seek failed at " + std::to_string(offset) + " ms");
+            setPcmFormat(flac->sampleRate, flac->channels);
+        } else if (isOgg(song.file)) {
             ogg = openVorbis(song.file);
             const auto info = stb_vorbis_get_info(ogg.get());
-            format.wFormatTag = WAVE_FORMAT_PCM;
-            format.nChannels = 2;
-            format.nSamplesPerSec = info.sample_rate;
-            format.wBitsPerSample = 16;
-            format.nBlockAlign = 4;
-            format.nAvgBytesPerSec = info.sample_rate * 4;
+            setPcmFormat(info.sample_rate, 2);
             if (offset && !stb_vorbis_seek(ogg.get(), static_cast<unsigned>(UINT64(offset) * info.sample_rate / 1000))) {
                 throw std::runtime_error("Vorbis seek failed");
             }
@@ -212,15 +278,22 @@ struct SongDecoder {
         if (!format.nSamplesPerSec || format.nSamplesPerSec > 384000) throw std::runtime_error("Invalid sample rate");
     }
 
-    void decode(std::vector<BYTE>& block) {
+    Packet decode(std::vector<BYTE>& block) {
         block.clear();
-        if (ogg) {
-            block.resize(16384);
-            const int frames = stb_vorbis_get_samples_short_interleaved(ogg.get(), 2,
-                reinterpret_cast<short*>(block.data()), static_cast<int>(block.size() / 2));
-            block.resize(static_cast<std::size_t>(frames) * 4);
+        if (flac || ogg || mp3) {
+            // 统一输出交错的 16 位 PCM，保留 FLAC 和 MP3 的原始声道数和采样率。
+            constexpr unsigned PACKET_FRAMES = 4096;
+            block.resize(PACKET_FRAMES * format.nBlockAlign);
+            auto* pcm = reinterpret_cast<short*>(block.data());
+            UINT64 frames = 0;
+            if (flac) frames = drflac_read_pcm_frames_s16(flac.get(), PACKET_FRAMES, pcm);
+            else if (mp3) frames = drmp3_read_pcm_frames_s16(&mp3->decoder, PACKET_FRAMES, pcm);
+            else frames = stb_vorbis_get_samples_short_interleaved(ogg.get(), 2, pcm, PACKET_FRAMES * 2);
+            if (!frames && flac && flac->currentPCMFrame < flac->totalPCMFrameCount)
+                throw std::runtime_error("Unexpected end of FLAC stream");
+            block.resize(frames * format.nBlockAlign);
             ended = !frames;
-            return;
+            return ended ? Packet::End : Packet::Data;
         }
         DWORD flags = 0;
         LONGLONG stamp = 0;
@@ -231,17 +304,28 @@ struct SongDecoder {
             throw std::runtime_error("Audio format changed or decoder failed");
         }
         ended = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0;
-        if (!sample) return;
+        if (!sample) return ended ? Packet::End : Packet::Empty;
         ComPtr<IMFMediaBuffer> buffer;
         require(sample->ConvertToContiguousBuffer(&buffer), "Get PCM buffer");
         DWORD length = 0;
         require(buffer->GetCurrentLength(&length), "Read PCM length");
-        // MP4 定位可能从前一个采样块开始，裁掉目标时间之前的音频。
+        if (!length) return ended ? Packet::End : Packet::Empty;
+        // 系统解码器可能从目标之前开始输出，仅时间戳前进的有效包算定位进展。
         std::size_t skip = 0;
         if (seeking) {
             const auto delta = static_cast<LONGLONG>(origin) * 10000 - stamp;
             if (delta > 0) skip = static_cast<UINT64>(delta) * format.nSamplesPerSec / 10000000 * format.nBlockAlign;
-            if (skip >= length) return;
+            if (skip >= length) {
+                if (ended) return Packet::End;
+                if (stamp <= lastSkipped) return Packet::Empty;
+                lastSkipped = stamp;
+                return Packet::Seeking;
+            }
+#ifndef RADIO_PUBLIC_BUILD
+            logError("Seek targetMs=" + std::to_string(origin) + " firstPcmMs=" +
+                std::to_string((stamp + static_cast<LONGLONG>(skip / format.nBlockAlign) *
+                    10000000 / format.nSamplesPerSec) / 10000));
+#endif
             seeking = false;
         }
         block.resize(length - skip);
@@ -249,6 +333,7 @@ struct SongDecoder {
         require(buffer->Lock(&data, nullptr, nullptr), "Lock PCM data");
         if (!block.empty()) std::memcpy(block.data(), data + skip, block.size());
         require(buffer->Unlock(), "Release PCM data");
+        return Packet::Data;
     }
 };
 
@@ -262,12 +347,24 @@ PcmReader::~PcmReader() = default;
 unsigned PcmReader::rate() const { return impl_->format.nSamplesPerSec; }
 unsigned PcmReader::channels() const { return impl_->format.nChannels; }
 
-bool PcmReader::next(std::vector<BYTE>& buffer) {
-    for (int tries = 0; !impl_->ended && tries < 256; ++tries) {
-        impl_->decode(buffer);
-        if (!buffer.empty()) return true;
+bool PcmReader::next(std::vector<BYTE>& buffer, bool (*cancelSeek)()) {
+    constexpr unsigned MAX_STALLED_PACKETS = 256;
+    unsigned stalled = 0, skipped = 0;
+    while (!impl_->ended) {
+        switch (impl_->decode(buffer)) {
+        case Packet::Data: return true;
+        case Packet::End: return false;
+        case Packet::Seeking:
+            stalled = 0;
+            if (cancelSeek && ++skipped % 32 == 0 && cancelSeek()) throw SeekCancelled{};
+            break;
+        case Packet::Empty:
+            if (++stalled >= MAX_STALLED_PACKETS)
+                throw std::runtime_error("Decoder stalled at targetMs=" + std::to_string(impl_->origin) +
+                    " after 256 empty or non-advancing samples");
+            break;
+        }
     }
-    if (!impl_->ended) throw std::runtime_error("Decoder returned too many empty samples");
     return false;
 }
 

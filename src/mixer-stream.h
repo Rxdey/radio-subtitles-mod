@@ -18,7 +18,7 @@ struct MixerBlock {
 
 class MixerStream {
 public:
-    MixerStream(const Song& song, int offsetMs);
+    MixerStream(const Song& song, int offsetMs, bool (*cancelSeek)() = nullptr);
     ~MixerStream();
     int update(int volume);
     int positionMs() const noexcept;

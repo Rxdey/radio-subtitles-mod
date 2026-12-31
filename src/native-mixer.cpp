@@ -5,7 +5,6 @@
 
 #include <MinHook.h>
 #include <algorithm>
-#include <cstdio>
 
 namespace radio_subtitles::local {
 namespace {
@@ -20,7 +19,7 @@ std::uintptr_t gameBase{};
 std::atomic<std::uintptr_t> diagnosticBase{};
 #endif
 std::atomic<ULONGLONG> expires{}, lastFrame{};
-std::atomic<unsigned> calls{}, written{}, silent{}, rejected{};
+std::atomic<unsigned> written{};
 const wchar_t* statusText = radio_ui::pick(L"等待原生音频初始化", L"Initializing native audio");
 constexpr std::uintptr_t FRAME_RVA = 0x34EB0;
 constexpr unsigned NO_STATION_SOUND = UINT_MAX;
@@ -48,11 +47,10 @@ BYTE WINAPI generate(void* wave) {
     bool handled = false;
     if (routeActive && TryAcquireSRWLockShared(&gate)) {
         if (route.station) {
-            ++calls;
             switch (mixNativeFrame(gameBase, route, reinterpret_cast<std::uintptr_t>(wave), owner.source, now)) {
             case FrameResult::Written: lastFrame = now; ++written; handled = true; break;
-            case FrameResult::Silence: lastFrame = now; ++silent; handled = true; break;
-            case FrameResult::Rejected: ++rejected; break;
+            case FrameResult::Silence: lastFrame = now; handled = true; break;
+            case FrameResult::Rejected:
             case FrameResult::Other: break;
             }
         }
@@ -121,7 +119,7 @@ bool install(std::uintptr_t game) {
 }
 
 void report(const NativeTarget& target, ULONGLONG now) {
-    static ULONGLONG next{}, lastHit{};
+    static ULONGLONG lastHit{};
     static unsigned previous{};
     const unsigned hits = written.load();
     if (hits != previous) lastHit = now;
@@ -129,21 +127,9 @@ void report(const NativeTarget& target, ULONGLONG now) {
     if (target.station) {
         statusText = lastHit && now - lastHit < 2000 ? radio_ui::pick(L"自电台 · 已写入游戏混音", L"Native mix active")
             : radio_ui::pick(L"等待有效声道，请稍候", L"No channel yet. Wait a moment.");
-        if (now < next) return;
-    }
-#ifndef RADIO_PUBLIC_BUILD
-    char line[224]{};
-    std::snprintf(line, sizeof(line),
-        "Native %s sound=%04X voice=%08X calls=%u written=%u silence=%u rejected=%u",
-        target.exterior ? "exterior" : target.station ? "active" : "stopped", unsigned(target.sound), target.voice,
-        calls.load(), hits, silent.load(), rejected.load());
-    logError(line);
-#endif
-    if (target.station) {
-        next = now + 5000;
     } else {
-        next = lastHit = previous = 0;
-        calls = written = silent = rejected = 0;
+        lastHit = previous = 0;
+        written = 0;
     }
 }
 

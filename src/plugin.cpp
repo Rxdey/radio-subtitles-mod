@@ -59,14 +59,6 @@ std::filesystem::path subtitleFile(const wchar_t* name) {
 }
 
 #ifndef RADIO_PUBLIC_BUILD
-void announceCue(const radio_subtitles::Cue& cue, const radio_subtitles::RadioSnapshot& radio) {
-    char message[160]{};
-    std::snprintf(message, sizeof(message),
-        "[RadioSubtitles] station=0x%08X track=0x%08X at %.3fs: active subtitle %d-%d ms.",
-        radio.stationHash, radio.trackHash, static_cast<double>(*radio.seconds), cue.startMs, cue.endMs);
-    logLine(message);
-}
-
 void logRadioChange(const radio_subtitles::RadioSnapshot& current, const radio_subtitles::RadioSnapshot& previous) {
     if (current.stationHash == previous.stationHash && current.trackHash == previous.trackHash &&
         current.retuning == previous.retuning && current.seconds.has_value() == previous.seconds.has_value()) {
@@ -208,7 +200,6 @@ void runSubtitles() {
     radio_subtitles::CueWindow displayedCues;
     ULONGLONG nextRead = 0;
     radio_subtitles::RadioSnapshot previousRadio;
-    std::string_view previousBlock;
     ULONGLONG resumeAfter = 0;
     std::shared_ptr<const radio_subtitles::SubtitleTrack> localTrack;
     auto options = local::currentSettings();
@@ -283,20 +274,9 @@ void runSubtitles() {
         const bool inputAllowed=gameWindow && gameWindow==GetForegroundWindow() &&
             !local::settingsOpen() && !radio_subtitles::playbackPaused(gameBase,reason);
         local::pollRadioControls(gameBase,inputAllowed,wheelActive,wheelPlaying);
-        const std::string_view block = reason ? reason : "";
-        if (block != previousBlock) {
-            char message[144]{};
-            if (reason) {
-                std::snprintf(message, sizeof(message), "[RadioSubtitles] Overlay hidden: %s.", reason);
-                logLine(message);
-            } else {
-                logLine("[RadioSubtitles] Gameplay view restored.");
-            }
-            previousBlock = block;
-        }
         if (reason) {
             resumeAfter = now + RESUME_DELAY_MS;
-            if (block == "menu or map") {
+            if (std::string_view(reason) == "menu or map") {
                 // 菜单期间隐藏已显示的字幕，丢弃待播队列，保留字幕的原到期时间。
                 police.discardPending();
             } else {
@@ -392,11 +372,6 @@ void runSubtitles() {
                     panel.previousHighlighted = displayedCues.highlighted;
                 }
                 panel.currentHighlighted = cues.highlighted;
-#ifndef RADIO_PUBLIC_BUILD
-                if (!tuned && cues.highlighted && (!displayedCues.highlighted || cues.current != displayedCues.current)) {
-                    announceCue(*cues.current, radio);
-                }
-#endif
                 displayedCues = cues;
             }
             previousRadio = radio;

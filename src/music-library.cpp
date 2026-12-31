@@ -57,7 +57,7 @@ void saveLibrary(const fs::path& dir, const Library& library, const std::atomic<
     {
         auto db = openDb(temp, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
         check(db.get(), sqlite3_exec(db.get(),
-            "BEGIN; CREATE TABLE library(root TEXT NOT NULL);"
+            "BEGIN; PRAGMA user_version=1; CREATE TABLE library(root TEXT NOT NULL);"
             "CREATE TABLE songs(file TEXT PRIMARY KEY, lyrics TEXT, title TEXT, artist TEXT, "
             "duration INTEGER, bytes INTEGER, changed INTEGER, tags INTEGER);", nullptr, nullptr, nullptr));
         auto root = prepare(db.get(), "INSERT INTO library VALUES(?)");
@@ -146,6 +146,9 @@ Library readLibrary(const fs::path& dir) {
     Library library;
     if (!fs::exists(path)) return library;
     auto db = openDb(path, SQLITE_OPEN_READONLY);
+    auto version = prepare(db.get(), "PRAGMA user_version");
+    if (sqlite3_step(version.get()) != SQLITE_ROW) throw std::runtime_error("Missing music index version");
+    library.legacyMp3Durations = sqlite3_column_int(version.get(), 0) == 0;
     auto root = prepare(db.get(), "SELECT root FROM library");
     if (sqlite3_step(root.get()) != SQLITE_ROW) throw std::runtime_error("Missing music index root");
     library.root = column(root.get(), 0);
@@ -177,7 +180,11 @@ Library scanLibrary(const fs::path& dir, const Settings& settings, const Library
     result.root = settings.folder;
     const auto files = listFiles(settings, cancelled);
     std::map<fs::path, const Song*> cached;
-    for (const auto& song : previous.songs) cached.emplace(song.file, &song);
+    // 旧版系统解码器可能误报 VBR 时长。首次重新扫描时只让旧 MP3 缓存失效。
+    for (const auto& song : previous.songs) {
+        if (previous.legacyMp3Durations && !_wcsicmp(song.file.extension().c_str(), L".mp3")) continue;
+        cached.emplace(song.file, &song);
+    }
     Progress progress{0, files.size()};
     report(progress);
     for (const auto& file : files) {

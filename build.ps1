@@ -298,6 +298,10 @@ if (!(Test-Path $curlLib)) {
     if ($LASTEXITCODE -or !(Test-Path $curlLib)) { throw 'Cannot build curl' }
 }
 Get-BuildSource 'stb_vorbis.c' 'https://raw.githubusercontent.com/nothings/stb/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c' '97A8FEBC738E6A29FAFC8D8BC557C7F17AD3DB7BA6544485F59395CC6008B764'
+# dr_flac 0.13.4
+Get-BuildSource 'dr_flac.h' 'https://raw.githubusercontent.com/mackron/dr_libs/806ee9ada8ca9827b22f76827f739c290f37ba48/dr_flac.h' 'B8078EEB5D523502EB7964508CD7EC8450BC79D383BEC90AA17FD9E2FEFD9C24'
+# dr_mp3 0.7.4
+Get-BuildSource 'dr_mp3.h' 'https://raw.githubusercontent.com/mackron/dr_libs/aec2dd20667f54acfdb66031217df6d240f56c52/dr_mp3.h' 'F5C8020EEEBB79877184432EFDD2651F24869F5BB8F379D45450FD0AED1EE915'
 Get-BuildSource 'minhook-v1.3.4.zip' 'https://codeload.github.com/TsudaKageyu/minhook/zip/refs/tags/v1.3.4' '172708123DAA0C98D20D3A980B16A50BE14AF243DC95DEE6F79C24193AD010E4'
 $hookDir = Join-Path $buildDir 'minhook-1.3.4'
 Expand-Archive -LiteralPath (Join-Path $depsDir 'minhook-v1.3.4.zip') -DestinationPath $buildDir -Force

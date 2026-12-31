@@ -17,9 +17,9 @@ struct Stereo {
 
 class Samples {
 public:
-    Samples(const Song& song, int offsetMs) : reader_(song, offsetMs), rate_(reader_.rate()),
+    Samples(const Song& song, int offsetMs, bool (*cancelSeek)()) : reader_(song, offsetMs), rate_(reader_.rate()),
         stride_(reader_.channels() * sizeof(short)) {
-        if (!read(a_)) throw std::runtime_error("Empty mixer source");
+        if (!read(a_, cancelSeek)) throw std::runtime_error("Empty mixer source");
         final_ = !read(b_);
         if (final_) b_ = a_;
     }
@@ -46,9 +46,9 @@ public:
     bool done() const { return done_; }
 
 private:
-    bool read(Stereo& sample) {
+    bool read(Stereo& sample, bool (*cancelSeek)() = nullptr) {
         if (pos_ == packet_.size()) {
-            if (!reader_.next(packet_)) return false;
+            if (!reader_.next(packet_, cancelSeek)) return false;
             if (packet_.size() % stride_) throw std::runtime_error("Misaligned PCM packet");
             pos_ = 0;
         }
@@ -73,7 +73,7 @@ private:
 }
 
 struct MixerStream::Impl {
-    explicit Impl(const Song& song, int offsetMs) : source(song, offsetMs), origin(offsetMs) {}
+    Impl(const Song& song, int offsetMs, bool (*cancelSeek)()) : source(song, offsetMs, cancelSeek), origin(offsetMs) {}
     Samples source;
     int origin;
     std::array<MixerBlock, QUEUE_BLOCKS> queue{};
@@ -87,7 +87,8 @@ struct MixerStream::Impl {
     bool haveTick = false;
 };
 
-MixerStream::MixerStream(const Song& song, int offsetMs) : impl_(std::make_unique<Impl>(song, offsetMs)) {}
+MixerStream::MixerStream(const Song& song, int offsetMs, bool (*cancelSeek)())
+    : impl_(std::make_unique<Impl>(song, offsetMs, cancelSeek)) {}
 MixerStream::~MixerStream() = default;
 
 int MixerStream::update(int volume) {

@@ -85,6 +85,13 @@ struct Schedule {
     bool random = true;
 };
 
+bool cancelLocalSeek() {
+    if (GetTickCount64() > state.heartbeat.load() + STALL_MS) return true;
+    const std::lock_guard lock(state.mutex);
+    return state.skip != 0 || !state.settings.enabled || state.settings.online ||
+        state.pause == PlaybackPause::Loading || (state.pause == PlaybackPause::None && !state.playing);
+}
+
 class Player {
 public:
     explicit Player(Schedule& schedule) : schedule_(schedule) {}
@@ -143,7 +150,7 @@ public:
                 notify(radio_ui::pick(L"自电台目录不可用，请检查路径", L"Music folder unavailable. Check the path."));
                 return {};
             }
-            const int position = stream_.play(song, order.offsetMs, options.volume);
+            const int position = stream_.play(song, order.offsetMs, options.volume, cancelLocalSeek);
 #ifndef RADIO_PUBLIC_BUILD
             if (opening) logError("Playing at " + std::to_string(order.offsetMs) + " ms", song.file);
 #endif
@@ -177,6 +184,10 @@ public:
                 track_ = std::move(track);
             }
             return {track_, position};
+        } catch (const SeekCancelled&) {
+            // 定位中收到新指令，保留进度，由下一轮按最新输入处理切歌或切台。
+            logError("Cancelled local seek at " + std::to_string(order.offsetMs) + " ms", song.file);
+            return {};
         } catch (const std::exception& error) {
             logError(error.what(), song.file);
             close();

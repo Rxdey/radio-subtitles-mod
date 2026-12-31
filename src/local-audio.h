@@ -22,13 +22,15 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+struct SeekCancelled {};
+
 class PcmReader {
 public:
     PcmReader(const Song& song, int offsetMs);
     ~PcmReader();
     unsigned rate() const;
     unsigned channels() const;
-    bool next(std::vector<BYTE>& buffer);
+    bool next(std::vector<BYTE>& buffer, bool (*cancelSeek)() = nullptr);
 
 private:
     struct Impl;

@@ -124,6 +124,61 @@ void checkPause() {
     check(!local.open() && offset == 5 && detachments == 5, "Close while paused lost progress");
 }
 
+// 顺序解码作参照，逐字节验证每次定位后返回的首包，不只检查进度数值。
+void checkSeekSamples(const Song& song) {
+    PcmReader reference(song, 0);
+    const auto stride = reference.channels() * sizeof(short);
+    std::vector<BYTE> packet, actual, expected;
+    std::size_t start = 0;
+    for (int target : {26749, 26750, 30000, 60000, 120000, 180000, song.durationMs - 100, song.durationMs - 1}) {
+        const auto offset = UINT64(target) * reference.rate() / 1000 * stride;
+        PcmReader seek(song, target);
+        check(seek.next(actual), "Seek returned no PCM");
+        while (start + expected.size() < offset + actual.size()) {
+            if (start + expected.size() <= offset) {
+                start += expected.size();
+                expected.clear();
+            }
+            check(reference.next(packet), "Unexpected reference EOF");
+            expected.insert(expected.end(), packet.begin(), packet.end());
+        }
+        check(!std::memcmp(expected.data() + (offset - start), actual.data(), actual.size()), "Seek PCM mismatch");
+    }
+    start += expected.size();
+    while (reference.next(packet)) start += packet.size();
+    check(start / stride * 1000 / reference.rate() == UINT64(song.durationMs), "Duration mismatch");
+}
+
+// 可选传入超过三分钟的曲目，覆盖原第 256 包附近及长距离定位。
+void checkSeek(const fs::path& file) {
+    Song song;
+    song.file = file;
+    const int duration = audioDuration(file);
+    song.durationMs = duration;
+    check(duration > 180200, "Seek fixture too short");
+    if (!_wcsicmp(file.extension().c_str(), L".flac") || !_wcsicmp(file.extension().c_str(), L".mp3"))
+        checkSeekSamples(song);
+    LocalStream stream;
+    MixerBlock block{};
+    for (int target : {26749, 26750, 30000, 60000, 120000, 180000, duration - 100}) {
+        int position = stream.play(song, target, 100);
+        check(position == target && testOwner.source.pull(1, block) && block.valid == MIX_FRAMES,
+              "Missing PCM after reopening");
+        stream.close(position);
+        check(position == target + 5, "Seek checkpoint drift");
+    }
+    try {
+        stream.play(song, 180000, 100, [] { return true; });
+        // 支持直接定位的解码器可能无需检查取消请求。
+        int position = 0;
+        stream.close(position);
+    } catch (const SeekCancelled&) {
+        std::cout << "Cancelled pending seek.\n";
+        check(!stream.open() && !testOwner.source.pull(2, block), "Cancelled seek retained mixer");
+        check(stream.play(song, 30000, 100) == 30000 && testOwner.source.pull(3, block), "Retry after cancel");
+    }
+}
+
 void checkStream(unsigned rate, unsigned channels) {
     Song song;
     song.file = makeWave(rate, channels);
@@ -153,12 +208,13 @@ void checkStream(unsigned rate, unsigned channels) {
 
 }
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
     try {
         MediaRuntime runtime;
         checkBoost();
         checkReload();
         checkPause();
+        for (int i = 1; i < argc; ++i) checkSeek(argv[i]);
         for (unsigned input : {32000u, 44100u, 48000u, 96000u}) {
             checkStream(input, 1);
             checkStream(input, 2);

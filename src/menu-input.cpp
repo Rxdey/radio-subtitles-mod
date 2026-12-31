@@ -17,7 +17,6 @@ std::atomic<HWND> target{}, installed{};
 std::atomic<MenuFilter> policy{};
 std::atomic<ULONGLONG> expires{};
 std::atomic<bool> resident{};
-std::atomic<unsigned> filtered{};
 using HeldKeys = std::bitset<256>;
 
 WORD modifiers(LPARAM flags) {
@@ -37,7 +36,6 @@ bool consume(HeldKeys& held, UINT message, WPARAM vk, LPARAM flags, MenuFilter f
     if (!(flags & (1L << 30))) {
         const bool system = message == WM_SYSKEYDOWN && (vk == VK_RETURN || vk == VK_ESCAPE);
         held[vk] = !system && filter.captures(static_cast<int>(vk), modifiers(flags));
-        if (held[vk]) ++filtered;
     }
     return held[vk];
 }
@@ -107,6 +105,7 @@ bool install(HWND window) {
 using Publish = void (WINAPI*)(HWND, MenuFilter);
 void WINAPI publish(HWND window, MenuFilter filter) {
     static ULONGLONG retry{};
+    static bool warned = false;
     const auto now = GetTickCount64();
     if (!window && !target.load()) return;
     policy = filter;
@@ -115,14 +114,14 @@ void WINAPI publish(HWND window, MenuFilter filter) {
     if (previous && previous != window) {
         if (IsWindow(previous) && !PostMessageW(previous, WM_NULL, 0, 0))
             logLine("[SelfRadio] Menu window cleanup request failed");
-        if (filtered.exchange(0)) logLine("[SelfRadio] Menu window filtered key messages");
     }
     if (!window || installed.load() == window || now < retry) return;
     if (install(window)) {
-        logLine("[SelfRadio] Menu window filter ready");
+        warned = false;
     } else {
         retry = now + 3000;
-        logLine("[SelfRadio] Menu window filter unavailable, retrying with ViceHook controls");
+        if (!warned) logLine("[SelfRadio] Menu window filter unavailable, retrying with ViceHook controls");
+        warned = true;
     }
 }
 

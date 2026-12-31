@@ -69,6 +69,7 @@ struct Library {
     std::vector<Song> songs;
     std::size_t withLyrics = 0;
     std::int64_t durationMs = 0;
+    bool legacyMp3Durations = false;
     void add(Song song);
 };
 

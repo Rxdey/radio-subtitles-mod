@@ -12,8 +12,8 @@ public:
 
     bool open() const { return mixer_.has_value(); }
 
-    int play(const Song& song, int offsetMs, int volume) {
-        if (!mixer_) mixer_.emplace(song, offsetMs);
+    int play(const Song& song, int offsetMs, int volume, bool (*cancelSeek)() = nullptr) {
+        if (!mixer_) mixer_.emplace(song, offsetMs, cancelSeek);
         const int position = mixer_->update(volume);
         if (!bound_ && position >= 0) {
             bindNativeStream(&*mixer_);
